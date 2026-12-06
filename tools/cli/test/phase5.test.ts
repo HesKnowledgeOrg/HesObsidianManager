@@ -275,6 +275,21 @@ describe('私有 Profile', () => {
     }
   });
 
+  it('list 在尚未 init 时说明没有 Vault', async () => {
+    const configDir = await temp('config-');
+    const lines: string[] = [];
+    const log = console.log;
+    console.log = (message?: unknown) => {
+      lines.push(String(message));
+    };
+    try {
+      expect(await run(['--config-dir', configDir, 'list'])).toBe(0);
+    } finally {
+      console.log = log;
+    }
+    expect(lines).toEqual(['还没有绑定 Vault。']);
+  });
+
   it('省略 --registry 时从当前目录向上找到仓库根', async () => {
     const { root } = await pair();
     const configDir = await temp('config-');
@@ -321,6 +336,21 @@ describe('私有 Profile', () => {
     if (!notesVault) throw new Error('缺少 notes');
     expect(selectRegistry(config, { vault: notesVault }).path).toBe(path.resolve(first.root));
     expect(selectRegistry(config, { inside: second.root }).id).toBe('beta');
+    const listed: string[] = [];
+    const log = console.log;
+    console.log = (message?: unknown) => {
+      listed.push(String(message));
+    };
+    try {
+      expect(await run(['--config-dir', configDir, 'list'])).toBe(0);
+      expect(await run(['--config-dir', configDir, 'list', '--registry', 'alpha'])).toBe(0);
+    } finally {
+      console.log = log;
+    }
+    expect(listed).toContain(`notes  course-ddd  alpha  ${path.resolve(notes)}`);
+    expect(listed).toContain(`dev  course-ddd  beta  ${path.resolve(dev)}`);
+    expect(listed.filter((line) => line.startsWith('notes'))).toHaveLength(2);
+    expect(listed.filter((line) => line.startsWith('dev'))).toHaveLength(1);
     expect(() => selectRegistry(config, {})).toThrow(/有多个仓库/);
     const errors: string[] = [];
     const original = console.error;

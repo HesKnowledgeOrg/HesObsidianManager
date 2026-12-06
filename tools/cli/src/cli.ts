@@ -138,6 +138,29 @@ async function upsertVault(configDir: string, options: {
   console.log(`已写入 ${path.join(configDir, 'config.json')}`);
 }
 
+async function listVaults(configDir: string, registryName?: string): Promise<void> {
+  let config: LocalConfig;
+  try {
+    config = await loadConfig(configDir);
+  } catch (error) {
+    if (error instanceof AppError && error.message.startsWith('找不到文件')) {
+      console.log('还没有绑定 Vault。');
+      return;
+    }
+    throw error;
+  }
+  const name = registryName?.trim();
+  if (name && !config.registries.some((item) => item.id === name)) throw new AppError(`配置中没有仓库: ${name}`);
+  const vaults = name ? config.vaults.filter((vault) => vault.registry === name) : config.vaults;
+  if (vaults.length === 0) {
+    console.log(name ? `仓库 ${name} 还没有 Vault。` : '还没有绑定 Vault。');
+    return;
+  }
+  for (const vault of vaults) {
+    console.log(`${vault.id}  ${vault.profile}  ${vault.registry}  ${vault.path}`);
+  }
+}
+
 async function resolveObsidianVersion(config: LocalConfig, explicit?: string): Promise<void> {
   const given = explicit?.trim();
   if (given) {
@@ -221,6 +244,14 @@ export async function run(argv: string[]): Promise<number> {
       obsidianVersion?: string;
     }) => {
       await upsertVault(resolveConfigDir(configDirFlag), opts);
+    });
+
+  program
+    .command('list')
+    .description('列出本机已绑定的 Vault')
+    .option('--registry <name>', '只列出属于该仓库的 Vault')
+    .action(async (opts: { registry?: string }) => {
+      await listVaults(resolveConfigDir(configDirFlag), opts.registry);
     });
 
   program

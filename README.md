@@ -57,6 +57,7 @@ npm run obsidian-manager -- check --vault notes
 | 命令 | 作用 |
 | --- | --- |
 | `init` | 将仓库与 Vault 写入本机配置 |
+| `list` | 列出已绑定的 Vault |
 | `add` / `lock` / `update` | 登记插件、补锁或推进版本 |
 | `pull` | 快进公开仓库，再快进 `HesObsidianProfiles/` |
 | `diff` / `apply` / `check` | 查看计划、写入 Vault、核对结果 |
