@@ -1,0 +1,56 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["lockVersion", "plugins"],
+  "properties": {
+    "lockVersion": { "const": 1 },
+    "plugins": {
+      "type": "object",
+      "additionalProperties": { "$ref": "#/definitions/plugin" }
+    }
+  },
+  "definitions": {
+    "hash": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sha256"],
+      "properties": {
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      }
+    },
+    "plugin": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "repo", "minAppVersion", "desktopOnly", "files"],
+      "properties": {
+        "version": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._+-]+$"
+        },
+        "repo": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+        },
+        "minAppVersion": {
+          "type": "string",
+          "pattern": "^[0-9]+(\\.[0-9]+){0,3}$"
+        },
+        "desktopOnly": { "type": "boolean" },
+        "files": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["manifest.json", "main.js"],
+          "properties": {
+            "manifest.json": { "$ref": "#/definitions/hash" },
+            "main.js": { "$ref": "#/definitions/hash" },
+            "styles.css": { "$ref": "#/definitions/hash" }
+          }
+        }
+      }
+    }
+  }
+}

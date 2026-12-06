@@ -1,0 +1,8 @@
+{
+  "id": "obsidian-tasks-plugin",
+  "name": "Tasks",
+  "source": "community",
+  "repo": "obsidian-tasks-group/obsidian-tasks",
+  "settings": "off",
+  "tags": ["tasks"]
+}

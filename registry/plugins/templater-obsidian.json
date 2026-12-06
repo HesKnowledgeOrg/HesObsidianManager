@@ -1,0 +1,8 @@
+{
+  "id": "templater-obsidian",
+  "name": "Templater",
+  "source": "community",
+  "repo": "silentvoid13/Templater",
+  "settings": "off",
+  "tags": ["template"]
+}

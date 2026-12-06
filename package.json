@@ -1,0 +1,11 @@
+{
+  "name": "obsidian-plugin-registry",
+  "private": true,
+  "description": "HesObsidianManager：Obsidian 插件、主题与片段的注册表和桌面端部署 CLI",
+  "scripts": {
+    "setup": "npm install --prefix tools/cli",
+    "test": "npm test --prefix tools/cli",
+    "build": "npm run build --prefix tools/cli",
+    "obsidian-manager": "npm run dev --prefix tools/cli --"
+  }
+}

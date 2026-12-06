@@ -1,0 +1,39 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "extends": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]+$"
+    },
+    "exclude": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "uniqueItems": true
+    },
+    "commands": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "maxItems": 8,
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["modifiers", "key"],
+          "properties": {
+            "modifiers": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": { "enum": ["Alt", "Ctrl", "Meta", "Mod", "Shift"] }
+            },
+            "key": {
+              "type": "string",
+              "pattern": "^\\S+$"
+            }
+          }
+        }
+      }
+    }
+  }
+}

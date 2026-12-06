@@ -1,0 +1,3 @@
+[submodule "HesObsidianProfiles"]
+	path = HesObsidianProfiles
+	url = https://github.com/HesKnowledgeOrg/HesObsidianProfiles.git
