@@ -1,8 +1,0 @@
-{
-  "id": "dataview",
-  "name": "Dataview",
-  "source": "community",
-  "repo": "blacksmithgu/obsidian-dataview",
-  "settings": "off",
-  "tags": ["query"]
-}

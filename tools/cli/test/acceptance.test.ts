@@ -69,6 +69,7 @@ describe('sample registry', () => {
     for (const id of enabled) {
       expect(loaded.lock.plugins[id]?.repo).toBe(loaded.plugins.get(id)?.repo);
     }
+    expect(loaded.layers.plugins.get('dataview')).toBe('overlay');
     expect(loaded.plugins.get('dataview')?.repo).toBe('blacksmithgu/obsidian-dataview');
     expect(loaded.plugins.get('templater-obsidian')?.repo).toBe('silentvoid13/Templater');
     expect(loaded.plugins.get('obsidian-tasks-plugin')?.repo).toBe('obsidian-tasks-group/obsidian-tasks');

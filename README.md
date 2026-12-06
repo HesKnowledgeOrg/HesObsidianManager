@@ -48,7 +48,7 @@ npm run obsidian-manager -- apply --vault notes
 npm run obsidian-manager -- check --vault notes
 ```
 
-`default` 启用 Dataview、Templater 与 Tasks。允许安装的版本以 `registry/plugins.lock.json` 为准。
+`default` 启用 Dataview、Templater 与 Tasks。这三份清单和锁在 `HesObsidianProfiles/registry/`。
 
 构建后也可执行 `node tools/cli/dist/index.js`。
 
