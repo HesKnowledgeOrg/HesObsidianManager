@@ -41,7 +41,7 @@ npm run setup
 在仓库目录中将本机 Vault 绑定到 Profile，再按锁安装：
 
 ```text
-npm run obsidian-manager -- init --vault notes --path D:\Notes --profile default --obsidian-version 1.7.7
+npm run obsidian-manager -- init --vault notes --path D:\Notes --profile default
 npm run obsidian-manager -- pull
 npm run obsidian-manager -- diff --vault notes
 npm run obsidian-manager -- apply --vault notes
@@ -105,7 +105,7 @@ https://github.com/<repo>/releases/download/<version>/<file>
 
 `config.json` 由 `init` 写入，记录本机仓库名字、路径，以及每个 Vault 所属的仓库和 Profile。`HesObsidianProfiles/` 跟随所选仓库，不单独占用名字。`state.json` 记录 CLI 安装的插件，以及 `managed` 配置上次写入的值。
 
-测试或指定其他目录时使用 `--config-dir`，或设置 `HES_OBSIDIAN_MANAGER_CONFIG_DIR`。`obsidianVersion` 用于比较锁中的 `minAppVersion`；省略时跳过该项检查，并在计划中提示一次。各计算机的路径只对本机有效，不得复制 `config.json`。
+测试或指定其他目录时使用 `--config-dir`，或设置 `HES_OBSIDIAN_MANAGER_CONFIG_DIR`。`obsidianVersion` 用于比较锁中的 `minAppVersion`。省略 `--obsidian-version` 时，CLI 读取 Obsidian 配置目录里的 `obsidian-<版本>.asar`；检测不到时才跳过这项检查，并在计划中提示一次。各计算机的路径只对本机有效，不得复制 `config.json`。
 
 ## 开发
 

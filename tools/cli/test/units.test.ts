@@ -1,7 +1,10 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { readOpenFlag } from '../src/busy.js';
 import { releaseFileUrl } from '../src/download.js';
+import { detectObsidianVersion } from '../src/obsidian-version.js';
 import { defaultConfigDir } from '../src/paths.js';
 
 describe('defaultConfigDir', () => {
@@ -30,6 +33,17 @@ describe('readOpenFlag', () => {
     expect(readOpenFlag(json, 'D:\\Notes')).toBe(true);
     expect(readOpenFlag(json, 'D:/Other')).toBe(false);
     expect(readOpenFlag([], 'D:/Notes')).toBe('invalid');
+  });
+});
+
+describe('detectObsidianVersion', () => {
+  it('从配置目录里最高的 obsidian-<版本>.asar 读取版本', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'obsidian-app-'));
+    await fs.writeFile(path.join(dir, 'obsidian-1.7.7.asar'), '');
+    await fs.writeFile(path.join(dir, 'obsidian-1.15.0.asar'), '');
+    await fs.writeFile(path.join(dir, 'obsidian.json'), '{}');
+    expect(await detectObsidianVersion(dir)).toBe('1.15.0');
+    expect(await detectObsidianVersion(path.join(dir, 'missing'))).toBeUndefined();
   });
 });
 

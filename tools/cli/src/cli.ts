@@ -10,6 +10,7 @@ import { AppError } from './errors.js';
 import { exportVault } from './export-cmd.js';
 import { pullRegistry } from './git.js';
 import { lockMissing, updatePlugins } from './lock-cmd.js';
+import { detectObsidianVersion, isAppVersion } from './obsidian-version.js';
 import { resolveConfigDir } from './paths.js';
 import { pruneVault } from './prune.js';
 import { assertRegistry, findRegistryRoot, loadRegistry, privateCheckout } from './registry.js';
@@ -128,7 +129,7 @@ async function upsertVault(configDir: string, options: {
   const bound = await bindRegistry(config, options);
   const loaded = await loadRegistry(bound.path);
   if (!loaded.profiles.has(options.profile)) throw new AppError(`Profile 不存在: ${options.profile}`);
-  if (options.obsidianVersion?.trim()) config.obsidianVersion = options.obsidianVersion.trim();
+  await resolveObsidianVersion(config, options.obsidianVersion);
   const next = { id: options.vault, path: vaultPath, profile: options.profile, registry: bound.id };
   const index = config.vaults.findIndex((vault) => vault.id === next.id);
   if (index === -1) config.vaults.push(next);
@@ -137,8 +138,24 @@ async function upsertVault(configDir: string, options: {
   console.log(`已写入 ${path.join(configDir, 'config.json')}`);
 }
 
+async function resolveObsidianVersion(config: LocalConfig, explicit?: string): Promise<void> {
+  const given = explicit?.trim();
+  if (given) {
+    if (!isAppVersion(given)) throw new AppError(`Obsidian 版本无效: ${given}`);
+    config.obsidianVersion = given;
+    return;
+  }
+  const detected = await detectObsidianVersion();
+  if (!detected || detected === config.obsidianVersion) return;
+  config.obsidianVersion = detected;
+  console.log(`已检测到 Obsidian ${detected}。`);
+}
+
 async function withVault(configDir: string, vaultId: string | undefined, registryName: string | undefined, mode: 'diff' | 'apply' | 'check'): Promise<number> {
   const config = await loadConfig(configDir);
+  const savedVersion = config.obsidianVersion;
+  await resolveObsidianVersion(config);
+  if (config.obsidianVersion !== savedVersion) await saveConfig(configDir, config);
   const vault = selectVault(config, vaultId);
   const bound = selectRegistry(config, { name: registryName, vault });
   await assertRegistry(bound.path);
@@ -194,7 +211,7 @@ export async function run(argv: string[]): Promise<number> {
     .requiredOption('--vault <id>', 'Vault 标识')
     .requiredOption('--path <dir>', 'Vault 目录')
     .requiredOption('--profile <name>', 'Profile 名称')
-    .option('--obsidian-version <version>', '本机 Obsidian 版本，用于 minAppVersion 检查')
+    .option('--obsidian-version <version>', '本机 Obsidian 版本。省略时从 Obsidian 配置目录自动检测')
     .action(async (opts: {
       registry?: string;
       name?: string;
