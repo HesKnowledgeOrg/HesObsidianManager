@@ -1,6 +1,6 @@
 # HesObsidianManager
 
-HesObsidianManager 用一份 Git 仓库描述 Obsidian 桌面端的期望状态，再用命令行 `obsidian-manager` 将其部署到各个 Vault。
+HesObsidianManager 用一份 Git 仓库描述 Obsidian 桌面端的期望状态，再用命令行 `hom` 将其部署到各个 Vault。
 
 仓库保存插件清单、版本锁、主题、CSS 片段与快捷键。Profile 存放在私有子模块 [HesObsidianProfiles](https://github.com/HesKnowledgeOrg/HesObsidianProfiles)。本机配置只记录仓库路径和 Vault，不进入 Git。此处的 Profile 指一套插件与外观组合，不是 Obsidian 应用自身的配置档案。
 
@@ -41,11 +41,11 @@ npm run setup
 在仓库目录中将本机 Vault 绑定到 Profile，再按锁安装：
 
 ```text
-npm run obsidian-manager -- init --vault notes --path D:\Notes --profile default
-npm run obsidian-manager -- pull
-npm run obsidian-manager -- diff --vault notes
-npm run obsidian-manager -- apply --vault notes
-npm run obsidian-manager -- check --vault notes
+npm run hom -- init --vault notes --path D:\Notes --profile default
+npm run hom -- pull
+npm run hom -- diff --vault notes
+npm run hom -- apply --vault notes
+npm run hom -- check --vault notes
 ```
 
 `default` 启用 Dataview、Templater 与 Tasks。这三份清单和锁在 `HesObsidianProfiles/registry/`。
@@ -93,7 +93,7 @@ https://github.com/<repo>/releases/download/<version>/<file>
 ├── HesObsidianProfiles/      Profile 子模块
 ├── design/                   设计文档
 ├── docs/                     使用说明
-└── tools/cli/                obsidian-manager
+└── tools/cli/                hom
 ```
 
 ## 本机配置

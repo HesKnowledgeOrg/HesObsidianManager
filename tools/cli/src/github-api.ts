@@ -19,7 +19,7 @@ export interface CommunityTheme {
 
 function requestInit(url: string): RequestInit {
   const headers: Record<string, string> = {
-    'user-agent': 'obsidian-manager',
+    'user-agent': 'hom',
     accept: 'application/vnd.github+json',
   };
   const token = process.env.GITHUB_TOKEN || process.env.GH_TOKEN;

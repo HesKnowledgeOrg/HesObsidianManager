@@ -217,7 +217,7 @@ export async function run(argv: string[]): Promise<number> {
   let exitCode = 0;
   const program = new Command();
   program
-    .name('obsidian-manager')
+    .name('hom')
     .description('把 Registry 中的插件、主题和片段部署到 Obsidian Vault')
     .version(pkg.version)
     .option('--config-dir <dir>', '本机配置目录，默认使用系统配置目录')

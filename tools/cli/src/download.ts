@@ -33,7 +33,7 @@ export async function downloadReleaseFile(
     const response = await fetchImpl(url, {
       redirect: 'follow',
       signal: AbortSignal.timeout(30_000),
-      headers: { 'user-agent': 'obsidian-manager' },
+      headers: { 'user-agent': 'hom' },
     });
     if (!response.ok) throw new DownloadError(response.status, url);
     const declared = Number(response.headers.get('content-length') ?? '0');
