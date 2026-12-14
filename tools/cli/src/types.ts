@@ -123,6 +123,7 @@ export interface LocalState {
 export type PlanAction =
   | 'install'
   | 'restore'
+  | 'ahead'
   | 'enable'
   | 'disable'
   | 'retire'

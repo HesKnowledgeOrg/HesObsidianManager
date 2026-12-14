@@ -38,6 +38,7 @@ function findNestedSecretKey(value: unknown, prefix = ''): string | undefined {
 
 function cloneState(state?: VaultState): VaultState {
   const next: VaultState = { installedByTool: [...(state?.installedByTool ?? [])] };
+  if (state?.retiredPlugins) next.retiredPlugins = [...state.retiredPlugins];
   if (state?.settings) {
     next.settings = Object.fromEntries(
       Object.entries(state.settings).map(([id, snap]) => [id, { ...snap }]),
@@ -45,6 +46,7 @@ function cloneState(state?: VaultState): VaultState {
   }
   if (state?.installedThemes) next.installedThemes = [...state.installedThemes];
   if (state?.installedSnippets) next.installedSnippets = [...state.installedSnippets];
+  if (state?.retiredSnippets) next.retiredSnippets = [...state.retiredSnippets];
   if (state?.snippets) next.snippets = { ...state.snippets };
   if (state?.hotkeys) next.hotkeys = { ...state.hotkeys };
   if (state?.cssTheme !== undefined) next.cssTheme = state.cssTheme;

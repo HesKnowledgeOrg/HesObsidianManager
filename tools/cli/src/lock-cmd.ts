@@ -1,6 +1,8 @@
+import fs from 'node:fs/promises';
 import path from 'node:path';
 import { AppError } from './errors.js';
 import { fetchCommunityIndex, fetchLatestTag, type CommunityPlugin } from './github-api.js';
+import { sha256 } from './hash.js';
 import { readJson, writeJsonAtomic } from './json-file.js';
 import { pinPlugin } from './pin.js';
 import { compareVersions } from './plan.js';
@@ -12,6 +14,22 @@ import { assertPluginId } from './vault.js';
 interface PinTarget {
   plugin: PluginRecord;
   explicitTag?: string;
+  verifyVaultPath?: string;
+}
+
+async function verifyLocalMatchesRelease(vaultPath: string, pluginId: string, entry: LockFileEntry): Promise<void> {
+  const dir = path.join(vaultPath, '.obsidian', 'plugins', pluginId);
+  for (const [fileName, spec] of Object.entries(entry.files)) {
+    let body: Buffer;
+    try {
+      body = await fs.readFile(path.join(dir, fileName));
+    } catch {
+      throw new AppError(`${pluginId} 在 Vault 中缺少 ${fileName}，无法与 GitHub Release ${entry.version} 核对哈希`);
+    }
+    if (sha256(body) !== spec.sha256) {
+      throw new AppError(`${pluginId} 的本地 ${fileName} 哈希与 GitHub Release ${entry.version} 不一致，已拒绝接纳`);
+    }
+  }
 }
 
 async function pinTargets(
@@ -27,7 +45,7 @@ async function pinTargets(
   let community: Map<string, CommunityPlugin> | undefined;
   const updates = new Map<string, LockFileEntry>();
   let failed = 0;
-  for (const { plugin, explicitTag } of targets) {
+  for (const { plugin, explicitTag, verifyVaultPath } of targets) {
     try {
       if (plugin.source === 'community') {
         community ??= await fetchCommunityIndex(fetchImpl);
@@ -45,6 +63,9 @@ async function pinTargets(
         throw new AppError(`最新 Release ${tag} 低于当前锁版本 ${current.version}，已阻止降级（如确认回退请使用 ${plugin.id}@${tag}）`);
       }
       const entry = await pinPlugin(plugin, tag, fetchImpl);
+      if (verifyVaultPath) {
+        await verifyLocalMatchesRelease(verifyVaultPath, plugin.id, entry);
+      }
       updates.set(plugin.id, entry);
       log(current ? `${plugin.id}  ${current.version} -> ${tag}` : `${plugin.id}  锁定 ${tag}`);
     } catch (error) {
@@ -126,7 +147,7 @@ export async function updatePlugins(
       }
       explicitTag = manifest.version.trim();
     }
-    targets.push({ plugin, explicitTag });
+    targets.push({ plugin, explicitTag, verifyVaultPath: options?.fromVaultPath });
   }
   return pinTargets(registry, targets, log, fetchImpl);
 }

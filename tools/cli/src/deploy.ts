@@ -96,7 +96,8 @@ export async function deployVault(input: DeployInput): Promise<DeployResult> {
     return { exitCode, installedByTool, settingsSnapshots, vaultState: next };
   };
   if (input.mode !== 'apply') {
-    return done(writes.length > 0 ? 1 : 0, [...input.installedByTool], snapshots, previous);
+    const hasAhead = merged.items.some((item) => item.action === 'ahead');
+    return done(writes.length > 0 || hasAhead ? 1 : 0, [...input.installedByTool], snapshots, previous);
   }
   if (writes.length === 0) {
     const surface = await applySurface({

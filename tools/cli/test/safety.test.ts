@@ -344,8 +344,14 @@ describe('数据安全', () => {
 
     const diff = await quiet(() => run(['--config-dir', configDir, 'diff', '--vault', 'notes']));
     expect(diff.value).toBe(1);
+    expect(diff.out).toContain('ahead');
     expect(diff.out).toContain('本地版本 1.2.0 高于锁版本 1.0.0');
     expect(diff.out).toContain('--from-vault');
+
+    // apply 默认跳过还原，不把本地 1.2.0 降级回 1.0.0
+    const applied = await quiet(() => run(['--config-dir', configDir, 'apply', '--vault', 'notes']));
+    expect(applied.value).toBe(0);
+    expect(await fs.readFile(path.join(vault, '.obsidian', 'plugins', 'alpha', 'main.js'), 'utf8')).toBe('/* 1.2.0 */\n');
 
     const restore = withFetch((url) => {
       if (url.endsWith('/releases/latest')) return new Response(JSON.stringify({ tag_name: '0.9.0' }));
@@ -358,7 +364,14 @@ describe('数据安全', () => {
       throw new Error(url);
     });
     try {
-      // --from-vault 接纳 1.2.0
+      // 本地 main.js 被改动、与 GitHub Release 哈希不一致时，--from-vault 应拒绝接纳
+      await fs.writeFile(path.join(vault, '.obsidian', 'plugins', 'alpha', 'main.js'), '/* tampered */\n');
+      const rejected = await quiet(() => run(['--config-dir', configDir, 'update', 'alpha', '--from-vault', '--vault', 'notes']));
+      expect(rejected.value).toBe(1);
+      expect(rejected.out).toContain('哈希与 GitHub Release 1.2.0 不一致');
+      await fs.writeFile(path.join(vault, '.obsidian', 'plugins', 'alpha', 'main.js'), main2);
+
+      // 哈希一致时，--from-vault 接纳 1.2.0
       const adopted = await quiet(() => run(['--config-dir', configDir, 'update', 'alpha', '--from-vault', '--vault', 'notes']));
       expect(adopted.value).toBe(0);
       expect(adopted.out).toContain('1.0.0 -> 1.2.0');

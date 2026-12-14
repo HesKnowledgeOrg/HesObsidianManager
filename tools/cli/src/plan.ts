@@ -93,11 +93,15 @@ export function buildPlan(input: {
     if (!dirExists) items.push({ id, action: 'install', detail: '未安装' });
     else if (mismatched.length > 0) {
       const localVersion = input.view.versions?.get(id);
-      const detail =
-        localVersion && compareVersions(localVersion, locked.version) > 0
-          ? `本地版本 ${localVersion} 高于锁版本 ${locked.version}（可用 hom update ${id} --from-vault 接纳）`
-          : `哈希不符: ${mismatched.join(', ')}`;
-      items.push({ id, action: 'restore', detail });
+      if (localVersion && compareVersions(localVersion, locked.version) > 0) {
+        items.push({
+          id,
+          action: 'ahead',
+          detail: `本地版本 ${localVersion} 高于锁版本 ${locked.version}，已跳过还原（可用 hom update ${id} --from-vault 接纳）`,
+        });
+      } else {
+        items.push({ id, action: 'restore', detail: `哈希不符: ${mismatched.join(', ')}` });
+      }
     }
     if (shouldEnable && !enabled.has(id)) items.push({ id, action: 'enable', detail: '未启用' });
     if (!shouldEnable && enabled.has(id)) items.push({ id, action: 'disable', detail: '应禁用' });
@@ -155,8 +159,10 @@ export function formatPlan(vaultId: string, profile: string, plan: Plan, mode: '
   }
   const count = writeActions(plan).length;
   const conflicts = plan.items.filter((item) => item.action === 'conflict').length;
-  if (mode === 'check') lines.push(count === 0 ? '与 Profile 一致。' : `发现 ${count} 处不一致。`);
+  const ahead = plan.items.filter((item) => item.action === 'ahead').length;
+  if (mode === 'check') lines.push(count === 0 && ahead === 0 ? '与 Profile 一致。' : `发现 ${count + ahead} 处不一致。`);
   else lines.push(count === 0 ? '无变更。' : `${count} 项待写入。`);
+  if (ahead > 0) lines.push(`${ahead} 项本地版本高于锁，apply 默认跳过还原。`);
   if (conflicts > 0) lines.push(`${conflicts} 处存在冲突，对应条目保持原样。`);
   return lines.join('\n');
 }

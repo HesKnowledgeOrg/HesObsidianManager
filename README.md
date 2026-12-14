@@ -11,7 +11,7 @@ HesObsidianManager 用一份 Git 仓库描述 Obsidian 桌面端的期望状态�
 - 校验清单、锁、Profile 与配置模板。Profile 可继承：子项覆盖同名插件，`exclude` 再从结果中移除。
 - `diff` 与 `apply` 使用同一份计划。`apply` 只安装锁中记录的文件，并更新启用列表。`check` 核对哈希与启用状态。无新差异时，重复执行 `apply` 不改写 Vault 与本机状态。
 - 不在 Profile 中、且非 CLI 安装的本地插件保持不变。CLI 安装的插件或片段离开 Profile 后，`apply` 仅在首次同步时将其移出启用列表（不会反复强制停用用户手动重新启用的项）；`prune` 才删除对应文件，且会保留本地改过的片段、备份插件 `data.json`、跳过当前正在使用的主题，并支持 `--dry-run` 预览。
-- `add` 按插件 ID 或 GitHub 地址写入清单、Profile 并补记锁。`lock` 只补缺失记录。`update` 将锁推进到最新 Release（默认阻止意外降级），并支持 `id@tag` 锁定指定版本或 `--from-vault` 接纳 Vault 中已升级的本地版本。
+- `add` 按插件 ID 或 GitHub 地址写入清单、Profile 并补记锁。`lock` 只补缺失记录。`update` 将锁推进到最新 Release（默认阻止意外降级），并支持 `id@tag` 锁定指定版本或 `--from-vault` 核对 GitHub Release 哈希后接纳 Vault 中已升级的本地版本（本地版本高于锁时，`apply` 默认跳过还原）。
 - `export` 将 Vault 中可识别的官方插件写回清单；对已管理的片段、快捷键与 `seed`/`managed` 配置使用三方快照判断，仓库较新时不回退，两边都改时报冲突，且自动过滤敏感键。
 - `pull` 对公开仓库执行 `git pull --ff-only`；当 `HesObsidianProfiles/` 为已初始化的 Git 子模块时，按父仓库指针执行 `git submodule update --init -- HesObsidianProfiles`（未初始化时自动跳过）。
 - `settings` 为 `seed` 或 `managed` 时，`apply` 按 `settings/plugins/<id>.json` 写入 `data.json`。`managed` 在仓库与 Vault 同时修改同一键时，保持该插件的 `data.json` 不变。
