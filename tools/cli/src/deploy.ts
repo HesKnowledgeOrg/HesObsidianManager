@@ -62,13 +62,15 @@ export async function deployVault(input: DeployInput): Promise<DeployResult> {
     if (!plugin || plugin.settings === 'off') continue;
     pluginData.set(id, await readPluginData(input.vault.path, id));
   }
-  const snapshots = input.settingsSnapshots ?? {};
+  const snapshots = input.settingsSnapshots ?? input.vaultState?.settings ?? {};
+  const previousRetired = input.vaultState?.retiredPlugins ?? [];
   const plan = buildPlan({
     resolved,
     plugins: input.registry.plugins,
     lock: input.registry.lock,
     view,
     installedByTool: input.installedByTool,
+    retiredPlugins: previousRetired,
     obsidianVersion: input.obsidianVersion,
     templates: input.registry.settings,
     pluginData,
@@ -176,9 +178,13 @@ export async function deployVault(input: DeployInput): Promise<DeployResult> {
     input.log(total === 0 ? '已写入。' : `${total} 项未能写入。`);
     return done(total === 0 ? 0 : 1, installed, snapshots, surface.state);
   }
+  const nextRetiredPlugins = new Set(previousRetired.filter((id) => !resolved.has(id)));
   if (!busy && listChanges.length > 0) {
     const next = nextEnabled(view.enabled, listChanges);
     if (!sameList(view.enabled, next)) await writeEnabled(input.vault.path, next);
+    for (const change of listChanges) {
+      if (change.action === 'retire') nextRetiredPlugins.add(change.id);
+    }
   }
   const nextSnapshots: Record<string, Record<string, unknown>> = { ...snapshots };
   if (!busy) {
@@ -198,5 +204,8 @@ export async function deployVault(input: DeployInput): Promise<DeployResult> {
   const total = failed.size + surface.failed;
   input.log(total === 0 ? '已写入。' : `${total} 项未能写入。`);
   const savedSettings = Object.keys(nextSnapshots).length > 0 ? nextSnapshots : undefined;
-  return done(total === 0 ? 0 : 1, installed, nextSnapshots, { ...surface.state, settings: savedSettings });
+  const savedState: VaultState = { ...surface.state, settings: savedSettings };
+  if (nextRetiredPlugins.size > 0) savedState.retiredPlugins = [...nextRetiredPlugins].sort();
+  else delete savedState.retiredPlugins;
+  return done(total === 0 ? 0 : 1, installed, nextSnapshots, savedState);
 }

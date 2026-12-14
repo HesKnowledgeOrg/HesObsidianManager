@@ -138,7 +138,7 @@ Profile、片段表和快捷键文档的继承算法不变，只是按名字取�
 | `lock` | 只给所属层里尚未入锁的清单补锁 |
 | `update <id>`、`update --all` | 每个 id 的锁写回它的所属层 |
 | `export` | 官方插件的新清单仍写入公开层。配置模板、片段正文和快捷键命令写回各自所属层。不把私有 Profile 的成员列表写进公开仓库 |
-| `pull` | 先快进公开仓库，再快进私有检出。公开层失败时不拉取私有层 |
+| `pull` | 先快进公开仓库，再按父仓库指针更新已初始化的私有子模块（`git submodule update --init`）。公开层失败时不更新私有层 |
 
 `add`、`theme add` 和 `snippet add` 仍不创建 Profile。`--profile` 必须是合成结果里已有的名字。私人 Profile 的 JSON 由使用者在私有检出里新增，再提交该私有仓库。
 
@@ -148,9 +148,9 @@ Profile、片段表和快捷键文档的继承算法不变，只是按名字取�
 
 ## 8. 拉取
 
-`HesObsidianProfiles/` 不存在时，`pull` 只快进公开仓库。
+`HesObsidianProfiles/` 不存在或尚未初始化为 Git 工作区时，`pull` 只快进公开仓库。
 
-目录存在时，两个目录都必须是 Git 工作区。`pull` 先在公开仓库执行 `git pull --ff-only`，成功后再在子模块执行同样的命令。私有层失败时，公开层可能已经快进；CLI 停在这里，不自动回退公开层，也不改 Vault。错误信息要写明是哪一个目录失败。
+公开仓库执行 `git pull --ff-only` 成功后：若 `HesObsidianProfiles/` 是父仓库登记的 Git 子模块，执行 `git submodule update --init -- HesObsidianProfiles`，按父仓库指针检出（兼容 detached HEAD）；若为独立嵌套检出，则执行 `git pull --ff-only`。私有层失败时，公开层可能已经快进；CLI 停在这里，不自动回退公开层，也不改 Vault。错误信息要写明是哪一个目录失败。
 
 克隆公开仓库时带上 `--recurse-submodules`。公开仓库的提交不要包含 `profiles/course-*.json`、私人片段和私人快捷键。私有仓库的提交不要包含 CLI 和公开锁的副本。
 
@@ -173,7 +173,7 @@ Profile、片段表和快捷键文档的继承算法不变，只是按名字取�
 - 私有层放了同名 `writing.json` 时，解析使用私有文件，公开的 `writing.json` 不被修改。
 - 同一个插件 id 出现在两层时，命令在读 Vault 之前失败。
 - `snippet add --profile course-ddd` 把新 CSS 写入私有检出，不写入公开仓库。
-- `add --profile default` 仍把共享插件的清单和锁写入公开仓库。
+- `add --profile <name>` 将新插件的清单和锁写入该 Profile 所在的层（公开 Profile 写公开层，私有 Profile 写私有层）。
 - `pull` 在公开层不能快进时，不拉取私有层，也不改 Vault。
 - 重复执行没有新差异的 `apply`，不改 Vault、`state.json` 和两层中的文件。
 

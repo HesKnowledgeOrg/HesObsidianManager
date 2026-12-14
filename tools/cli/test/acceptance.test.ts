@@ -87,8 +87,8 @@ describe('初代部署', () => {
     await fs.writeFile(path.join(notes, '.obsidian', 'community-plugins.json'), '["mine"]\n');
 
     const args = ['--config-dir', configDir];
-    expect(await run([...args, 'init', '--registry', root, '--vault', 'notes', '--path', notes, '--profile', 'default', '--obsidian-version', '1.7.7'])).toBe(0);
-    expect(await run([...args, 'init', '--registry', root, '--vault', 'dev', '--path', dev, '--profile', 'writing'])).toBe(0);
+    expect(await run([...args, 'init', '--registry', root, 'notes', notes, '--profile', 'default', '--obsidian-version', '1.7.7'])).toBe(0);
+    expect(await run([...args, 'init', '--registry', root, 'dev', dev, '--profile', 'writing'])).toBe(0);
     const config = await loadConfig(configDir);
     expect(config.obsidianVersion).toBe('1.7.7');
     expect(config.vaults.map((vault) => vault.id)).toEqual(['notes', 'dev']);
@@ -152,7 +152,7 @@ describe('初代部署', () => {
       name: 'default',
       use: { alpha: { enabled: true }, gamma: { enabled: true } },
     });
-    expect(await run(['--config-dir', configDir, 'init', '--registry', root, '--vault', 'notes', '--path', notes, '--profile', 'default'])).toBe(0);
+    expect(await run(['--config-dir', configDir, 'init', '--registry', root, 'notes', notes, '--profile', 'default'])).toBe(0);
     expect(await run(['--config-dir', configDir, 'apply', '--vault', 'notes'])).toBe(2);
     await expect(fs.access(path.join(notes, '.obsidian'))).rejects.toThrow();
   });
@@ -161,7 +161,7 @@ describe('初代部署', () => {
     const { root } = await buildRegistry();
     const configDir = await temp('config-');
     const notes = await temp('notes-');
-    expect(await run(['--config-dir', configDir, 'init', '--registry', root, '--vault', 'notes', '--path', notes, '--profile', 'default', '--obsidian-version', '1.7.7'])).toBe(0);
+    expect(await run(['--config-dir', configDir, 'init', '--registry', root, 'notes', notes, '--profile', 'default', '--obsidian-version', '1.7.7'])).toBe(0);
     const originalFetch = globalThis.fetch;
     globalThis.fetch = (async () => new Response(Buffer.from('wrong'))) as typeof fetch;
     try {

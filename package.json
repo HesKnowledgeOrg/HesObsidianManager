@@ -6,6 +6,6 @@
     "setup": "npm install --prefix tools/cli",
     "test": "npm test --prefix tools/cli",
     "build": "npm run build --prefix tools/cli",
-    "hom": "npm run dev --prefix tools/cli --"
+    "link": "npm run build && cd tools/cli && npm link"
   }
 }

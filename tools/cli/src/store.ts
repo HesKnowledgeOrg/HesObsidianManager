@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { AppError } from './errors.js';
 import { readJson, writeJsonAtomic } from './json-file.js';
+import { samePath } from './paths.js';
 import type { HotkeyChord, HotkeyModifier, LocalConfig, LocalState, RegistryBinding, VaultBinding, VaultState } from './types.js';
 
 const MODIFIERS = new Set<HotkeyModifier>(['Alt', 'Ctrl', 'Meta', 'Mod', 'Shift']);
@@ -91,10 +92,7 @@ function asVault(value: unknown, file: string, index: number): VaultBinding {
 
 const ID_PATTERN = /^[A-Za-z0-9_-]+$/;
 
-export function samePath(left: string, right: string): boolean {
-  const fold = (value: string) => (process.platform === 'win32' ? path.resolve(value).toLowerCase() : path.resolve(value));
-  return fold(left) === fold(right);
-}
+export { samePath };
 
 export function registryIdFromPath(registryPath: string): string {
   const base = path.basename(path.resolve(registryPath));
@@ -116,6 +114,38 @@ export function configPath(configDir: string): string {
 
 export function statePath(configDir: string): string {
   return path.join(configDir, 'state.json');
+}
+
+export function vaultStatePath(vaultPath: string): string {
+  return path.join(vaultPath, '.obsidian', 'hom-state.json');
+}
+
+function parseVaultState(value: unknown, label: string): VaultState {
+  if (!isRecord(value)) throw new AppError(`${label} 不是对象`);
+  if (
+    value.installedByTool !== undefined &&
+    (!Array.isArray(value.installedByTool) || value.installedByTool.some((item) => typeof item !== 'string'))
+  ) {
+    throw new AppError(`${label} 的 installedByTool 无效`);
+  }
+  const installed = Array.isArray(value.installedByTool) ? (value.installedByTool as string[]) : [];
+  const settings = asSnapshots(value.settings);
+  const next: VaultState = { installedByTool: installed };
+  const retiredPlugins = asStringList(value.retiredPlugins);
+  const retiredSnippets = asStringList(value.retiredSnippets);
+  if (retiredPlugins) next.retiredPlugins = retiredPlugins;
+  if (settings) next.settings = settings;
+  const themes = asStringList(value.installedThemes);
+  const snippets = asStringList(value.installedSnippets);
+  const hashes = asStringMap(value.snippets);
+  const hotkeys = asHotkeys(value.hotkeys);
+  if (themes) next.installedThemes = themes;
+  if (snippets) next.installedSnippets = snippets;
+  if (retiredSnippets) next.retiredSnippets = retiredSnippets;
+  if (hashes) next.snippets = hashes;
+  if (hotkeys) next.hotkeys = hotkeys;
+  if (typeof value.cssTheme === 'string') next.cssTheme = value.cssTheme;
+  return next;
 }
 
 export async function loadConfig(configDir: string): Promise<LocalConfig> {
@@ -208,28 +238,40 @@ export async function loadState(configDir: string): Promise<LocalState> {
     return { vaults: {} };
   }
   const raw = await readJson(file);
-  if (!isRecord(raw) || !isRecord(raw.vaults)) return { vaults: {} };
+  // 状态里记录着所有权和快照。结构不对时不能当成空状态，否则下次 apply 会按“没有快照”覆盖本地配置。
+  if (!isRecord(raw) || !isRecord(raw.vaults)) {
+    throw new AppError(`${file} 格式无效。请修复或备份后删除该文件再试。`);
+  }
   const vaults: Record<string, VaultState> = {};
   for (const [id, value] of Object.entries(raw.vaults)) {
-    if (!isRecord(value)) continue;
-    const installed = Array.isArray(value.installedByTool)
-      ? value.installedByTool.filter((item): item is string => typeof item === 'string')
-      : [];
-    const settings = asSnapshots(value.settings);
-    const next: VaultState = { installedByTool: installed };
-    if (settings) next.settings = settings;
-    const themes = asStringList(value.installedThemes);
-    const snippets = asStringList(value.installedSnippets);
-    const hashes = asStringMap(value.snippets);
-    const hotkeys = asHotkeys(value.hotkeys);
-    if (themes) next.installedThemes = themes;
-    if (snippets) next.installedSnippets = snippets;
-    if (hashes) next.snippets = hashes;
-    if (hotkeys) next.hotkeys = hotkeys;
-    if (typeof value.cssTheme === 'string') next.cssTheme = value.cssTheme;
-    vaults[id] = next;
+    vaults[id] = parseVaultState(value, `${file} 中 Vault ${id} 的状态`);
   }
   return { vaults };
+}
+
+/** 优先读取 Vault 内随 Vault 同步的状态文件（.obsidian/hom-state.json），不存在时回退到本机 state.json。 */
+export async function loadVaultState(vaultPath: string, configDir?: string, vaultId?: string): Promise<VaultState> {
+  const file = vaultStatePath(vaultPath);
+  let exists = false;
+  try {
+    await fs.access(file);
+    exists = true;
+  } catch {
+    exists = false;
+  }
+  if (exists) {
+    const raw = await readJson(file);
+    return parseVaultState(raw, file);
+  }
+  if (configDir && vaultId) {
+    const local = await loadState(configDir);
+    return local.vaults[vaultId] ?? { installedByTool: [] };
+  }
+  return { installedByTool: [] };
+}
+
+export async function saveVaultState(vaultPath: string, state: VaultState): Promise<void> {
+  await writeJsonAtomic(vaultStatePath(vaultPath), state);
 }
 
 export async function saveState(configDir: string, state: LocalState): Promise<void> {

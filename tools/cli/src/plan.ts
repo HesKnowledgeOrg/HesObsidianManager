@@ -48,6 +48,7 @@ export function buildPlan(input: {
   lock: LockFile;
   view: VaultView;
   installedByTool: readonly string[];
+  retiredPlugins?: readonly string[];
   obsidianVersion?: string;
   templates?: Map<string, SettingsTemplate>;
   pluginData?: Map<string, PluginDataFile>;
@@ -90,7 +91,14 @@ export function buildPlan(input: {
     const have = input.view.hashes.get(id) ?? new Map<string, string>();
     const mismatched = Object.keys(locked.files).filter((fileName) => have.get(fileName) !== locked.files[fileName]?.sha256);
     if (!dirExists) items.push({ id, action: 'install', detail: '未安装' });
-    else if (mismatched.length > 0) items.push({ id, action: 'restore', detail: `哈希不符: ${mismatched.join(', ')}` });
+    else if (mismatched.length > 0) {
+      const localVersion = input.view.versions?.get(id);
+      const detail =
+        localVersion && compareVersions(localVersion, locked.version) > 0
+          ? `本地版本 ${localVersion} 高于锁版本 ${locked.version}（可用 hom update ${id} --from-vault 接纳）`
+          : `哈希不符: ${mismatched.join(', ')}`;
+      items.push({ id, action: 'restore', detail });
+    }
     if (shouldEnable && !enabled.has(id)) items.push({ id, action: 'enable', detail: '未启用' });
     if (!shouldEnable && enabled.has(id)) items.push({ id, action: 'disable', detail: '应禁用' });
     const plugin = input.plugins.get(id);
@@ -121,11 +129,14 @@ export function buildPlan(input: {
   }
 
   const managed = new Set(input.resolved.keys());
+  const retired = new Set(input.retiredPlugins ?? []);
   const seen = new Set<string>([...input.view.dirs, ...input.view.enabled, ...input.installedByTool]);
   for (const id of [...seen].sort()) {
     if (managed.has(id)) continue;
     if (input.installedByTool.includes(id)) {
-      if (enabled.has(id)) items.push({ id, action: 'retire', detail: '已不在 Profile，仍在启用列表中' });
+      if (enabled.has(id) && !retired.has(id)) {
+        items.push({ id, action: 'retire', detail: '已不在 Profile，仍在启用列表中' });
+      }
       continue;
     }
     if (input.view.dirs.has(id) || enabled.has(id)) {

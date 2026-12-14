@@ -5,7 +5,7 @@ import { promisify } from 'node:util';
 import { afterEach, describe, expect, it } from 'vitest';
 import { run } from '../src/cli.js';
 import { findRegistryRoot, loadRegistry, resolveProfile } from '../src/registry.js';
-import { loadConfig, selectRegistry } from '../src/store.js';
+import { loadConfig, samePath, selectRegistry } from '../src/store.js';
 import { copySchemas, filesOf, gitAvailable, lockFrom, makeTempDir, stamp, writeJson } from './helpers.js';
 
 const execFileAsync = promisify(execFile);
@@ -89,20 +89,14 @@ describe('私有 Profile', () => {
     expect(
       await run([
         ...args,
-        'init',
-        '--registry',
-        root,
-        '--vault',
-        'notes',
-        '--path',
-        vault,
+        'init', '--registry', root, 'notes', vault,
         '--profile',
         'course-ddd',
         '--obsidian-version',
         '1.7.7',
       ]),
     ).toBe(0);
-    expect(await run([...args, 'init', '--registry', root, '--vault', 'notes', '--path', vault, '--profile', 'default'])).toBe(0);
+    expect(await run([...args, 'init', '--registry', root, 'notes', vault, '--profile', 'default'])).toBe(0);
     const config = await loadConfig(configDir);
     const raw = JSON.parse(await fs.readFile(path.join(configDir, 'config.json'), 'utf8')) as { overlay?: unknown };
     expect(raw.overlay).toBeUndefined();
@@ -226,13 +220,7 @@ describe('私有 Profile', () => {
       await run([
         '--config-dir',
         configDir,
-        'init',
-        '--registry',
-        root,
-        '--vault',
-        'notes',
-        '--path',
-        vault,
+        'init', '--registry', root, 'notes', vault,
         '--profile',
         'course-ddd',
       ]),
@@ -297,15 +285,18 @@ describe('私有 Profile', () => {
     const previous = process.cwd();
     process.chdir(path.join(root, 'schemas'));
     try {
-      expect(await findRegistryRoot(process.cwd())).toBe(path.resolve(root));
+      const found = await findRegistryRoot(process.cwd());
+      expect(found && samePath(found, root)).toBe(true);
       expect(
-        await run(['--config-dir', configDir, 'init', '--vault', 'notes', '--path', vault, '--profile', 'course-ddd']),
+        await run(['--config-dir', configDir, 'init', 'notes', vault, '--profile', 'course-ddd']),
       ).toBe(0);
     } finally {
       process.chdir(previous);
     }
     const config = await loadConfig(configDir);
-    expect(config.registries).toEqual([{ id: path.basename(root), path: path.resolve(root) }]);
+    expect(config.registries).toHaveLength(1);
+    expect(config.registries[0]?.id).toBe(path.basename(root));
+    expect(samePath(config.registries[0]?.path ?? '', root)).toBe(true);
     expect(config.vaults[0]?.registry).toBe(path.basename(root));
   });
 
@@ -319,11 +310,11 @@ describe('私有 Profile', () => {
     try {
       process.chdir(first.root);
       expect(
-        await run(['--config-dir', configDir, 'init', '--name', 'alpha', '--vault', 'notes', '--path', notes, '--profile', 'course-ddd']),
+        await run(['--config-dir', configDir, 'init', '--name', 'alpha', 'notes', notes, '--profile', 'course-ddd']),
       ).toBe(0);
       process.chdir(second.root);
       expect(
-        await run(['--config-dir', configDir, 'init', '--name', 'beta', '--vault', 'dev', '--path', dev, '--profile', 'course-ddd']),
+        await run(['--config-dir', configDir, 'init', '--name', 'beta', 'dev', dev, '--profile', 'course-ddd']),
       ).toBe(0);
     } finally {
       process.chdir(previous);
@@ -334,7 +325,7 @@ describe('私有 Profile', () => {
     expect(config.vaults.find((item) => item.id === 'dev')?.registry).toBe('beta');
     const notesVault = config.vaults.find((item) => item.id === 'notes');
     if (!notesVault) throw new Error('缺少 notes');
-    expect(selectRegistry(config, { vault: notesVault }).path).toBe(path.resolve(first.root));
+    expect(samePath(selectRegistry(config, { vault: notesVault }).path, first.root)).toBe(true);
     expect(selectRegistry(config, { inside: second.root }).id).toBe('beta');
     const listed: string[] = [];
     const log = console.log;
@@ -426,5 +417,68 @@ describe('私有 Profile', () => {
     await expect(fs.access(path.join(publicClone, 'remote.txt'))).rejects.toThrow();
     await expect(fs.access(path.join(overlayClone, 'secret.txt'))).rejects.toThrow();
     expect(await stamp(vault)).toBe(vaultBefore);
+  });
+
+  it('真实 git submodule 处于 detached HEAD 时，hom pull 按父仓库指针更新子模块', async () => {
+    if (!(await gitAvailable())) return;
+    const parent = await temp('submodule-pull-');
+    const overlayOrigin = path.join(parent, 'overlay-origin');
+    const publicOrigin = path.join(parent, 'public-origin');
+    const publicClone = path.join(parent, 'public-clone');
+    const barePublicClone = path.join(parent, 'public-clone-no-sub');
+    await fs.mkdir(overlayOrigin);
+    await fs.mkdir(publicOrigin);
+    await fs.writeFile(path.join(overlayOrigin, 'v1.txt'), 'v1\n');
+    await git(overlayOrigin, ['init', '-b', 'main']);
+    await git(overlayOrigin, ['add', '-A']);
+    await git(overlayOrigin, ['commit', '-m', 'overlay v1']);
+
+    await fs.writeFile(path.join(publicOrigin, 'readme.txt'), 'public\n');
+    await git(publicOrigin, ['init', '-b', 'main']);
+    await git(publicOrigin, ['add', '-A']);
+    await git(publicOrigin, ['commit', '-m', 'public init']);
+    await execFileAsync('git', ['-c', 'protocol.file.allow=always', 'submodule', 'add', overlayOrigin, 'HesObsidianProfiles'], {
+      cwd: publicOrigin,
+    });
+    await git(publicOrigin, ['commit', '-m', 'add submodule']);
+
+    await execFileAsync('git', ['-c', 'protocol.file.allow=always', '-c', 'core.autocrlf=false', 'clone', '--recurse-submodules', publicOrigin, publicClone]);
+    await execFileAsync('git', ['-c', 'core.autocrlf=false', 'clone', publicOrigin, barePublicClone]);
+    // 允许测试环境里 file:// 协议的子模块更新
+    await git(publicClone, ['config', 'protocol.file.allow', 'always']);
+
+    // 确认子模块确实处于 detached HEAD
+    const headRef = await execFileAsync('git', ['symbolic-ref', '-q', 'HEAD'], {
+      cwd: path.join(publicClone, 'HesObsidianProfiles'),
+    }).then(() => 'branch', () => 'detached');
+    expect(headRef).toBe('detached');
+
+    // 远端更新子模块并在父仓库推进指针
+    await fs.writeFile(path.join(overlayOrigin, 'v2.txt'), 'v2\n');
+    await git(overlayOrigin, ['add', 'v2.txt']);
+    await git(overlayOrigin, ['commit', '-m', 'overlay v2']);
+    await execFileAsync('git', ['-c', 'protocol.file.allow=always', 'pull', '--ff-only'], {
+      cwd: path.join(publicOrigin, 'HesObsidianProfiles'),
+    });
+    await git(publicOrigin, ['add', 'HesObsidianProfiles']);
+    await git(publicOrigin, ['commit', '-m', 'bump submodule']);
+
+    const configDir = await temp('config-');
+    const vault = await temp('vault-');
+    await writeJson(path.join(configDir, 'config.json'), {
+      registry: publicClone,
+      vaults: [{ id: 'notes', path: vault, profile: 'default' }],
+    });
+    expect(await run(['--config-dir', configDir, 'pull'])).toBe(0);
+    expect(await fs.readFile(path.join(publicClone, 'HesObsidianProfiles', 'v2.txt'), 'utf8')).toBe('v2\n');
+
+    // 未初始化子模块的克隆也能正常 pull，不会因私有子模块失败
+    const bareConfigDir = await temp('config-bare-');
+    await writeJson(path.join(bareConfigDir, 'config.json'), {
+      registry: barePublicClone,
+      vaults: [{ id: 'notes', path: vault, profile: 'default' }],
+    });
+    expect(await run(['--config-dir', bareConfigDir, 'pull'])).toBe(0);
+    await expect(fs.access(path.join(barePublicClone, 'HesObsidianProfiles', 'v2.txt'))).rejects.toThrow();
   });
 });

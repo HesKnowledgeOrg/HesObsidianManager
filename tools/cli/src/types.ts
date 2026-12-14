@@ -105,9 +105,11 @@ export interface PluginDataFile {
 
 export interface VaultState {
   installedByTool: string[];
+  retiredPlugins?: string[];
   settings?: Record<string, Record<string, unknown>>;
   installedThemes?: string[];
   installedSnippets?: string[];
+  retiredSnippets?: string[];
   hotkeys?: Record<string, HotkeyChord[]>;
   snippets?: Record<string, string>;
   cssTheme?: string;
@@ -155,6 +157,7 @@ export interface VaultView {
   enabled: string[];
   dirs: Set<string>;
   hashes: Map<string, Map<string, string>>;
+  versions?: Map<string, string>;
 }
 
 export type FileDownloader = (

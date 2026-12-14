@@ -1,13 +1,14 @@
 import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import { promisify } from 'node:util';
-import { obsidianConfigPath, samePath } from './paths.js';
+import { obsidianConfigPaths, samePath } from './paths.js';
+import { errorCode } from './util.js';
 
 const execFileAsync = promisify(execFile);
 
 export type OpenFlag = boolean | 'invalid';
 
-export function readOpenFlag(json: unknown, vaultPath: string): OpenFlag {
+export function readOpenFlag(json: unknown, vaultPath: string, platform: NodeJS.Platform = process.platform): OpenFlag {
   if (typeof json !== 'object' || json === null || Array.isArray(json)) return 'invalid';
   const vaults = (json as { vaults?: unknown }).vaults;
   if (vaults == null) return false;
@@ -16,7 +17,7 @@ export function readOpenFlag(json: unknown, vaultPath: string): OpenFlag {
     if (typeof value !== 'object' || value === null || Array.isArray(value)) continue;
     const entry = value as { path?: unknown; open?: unknown };
     if (typeof entry.path !== 'string') continue;
-    if (samePath(entry.path, vaultPath) && entry.open === true) return true;
+    if (samePath(entry.path, vaultPath, platform) && entry.open === true) return true;
   }
   return false;
 }
@@ -37,9 +38,9 @@ async function obsidianIsRunning(): Promise<boolean> {
       return false;
     }
   }
-  const name = process.platform === 'darwin' ? 'Obsidian' : 'obsidian';
+  const args = process.platform === 'darwin' ? ['-x', 'Obsidian'] : ['-i', '-x', 'obsidian'];
   try {
-    await execFileAsync('pgrep', ['-x', name], { windowsHide: true });
+    await execFileAsync('pgrep', args, { windowsHide: true });
     return true;
   } catch {
     return false;
@@ -50,8 +51,21 @@ export function defaultBusyIo(): BusyIo {
   return {
     isRunning: obsidianIsRunning,
     readConfig: async () => {
-      const text = await fs.readFile(obsidianConfigPath(), 'utf8');
-      return JSON.parse(text) as unknown;
+      const candidates = obsidianConfigPaths();
+      let lastError: unknown;
+      for (const file of candidates) {
+        try {
+          const text = await fs.readFile(file, 'utf8');
+          return JSON.parse(text) as unknown;
+        } catch (error) {
+          if (errorCode(error) === 'ENOENT') {
+            lastError = error;
+            continue;
+          }
+          throw error;
+        }
+      }
+      throw lastError ?? Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
     },
   };
 }

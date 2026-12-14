@@ -16,6 +16,7 @@ export async function readVaultView(vaultPath: string, filesByPlugin: Map<string
   const pluginsDir = path.join(vaultPath, '.obsidian', 'plugins');
   const dirs = new Set<string>();
   const hashes = new Map<string, Map<string, string>>();
+  const versions = new Map<string, string>();
   let names: string[] = [];
   try {
     names = await fs.readdir(pluginsDir);
@@ -36,6 +37,16 @@ export async function readVaultView(vaultPath: string, filesByPlugin: Map<string
       try {
         const data = await fs.readFile(path.join(dir, fileName));
         fileHashes.set(fileName, sha256(data));
+        if (fileName === 'manifest.json') {
+          try {
+            const parsed = JSON.parse(data.toString('utf8')) as { version?: unknown };
+            if (typeof parsed.version === 'string' && parsed.version.trim() !== '') {
+              versions.set(name, parsed.version.trim());
+            }
+          } catch {
+            // 忽略无法解析的 manifest，交给哈希校验处理
+          }
+        }
       } catch (error) {
         const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : '';
         if (code !== 'ENOENT') throw new AppError(`无法读取 ${path.join(dir, fileName)}`);
@@ -43,7 +54,7 @@ export async function readVaultView(vaultPath: string, filesByPlugin: Map<string
     }
     hashes.set(name, fileHashes);
   }
-  return { enabled, dirs, hashes };
+  return { enabled, dirs, hashes, versions };
 }
 
 export async function readEnabled(vaultPath: string): Promise<string[]> {

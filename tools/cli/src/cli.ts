@@ -8,15 +8,15 @@ import { deployVault } from './deploy.js';
 import { downloadReleaseFile } from './download.js';
 import { AppError } from './errors.js';
 import { exportVault } from './export-cmd.js';
-import { pullRegistry } from './git.js';
+import { hasGitDir, isGitSubmodule, pullRegistry, updateSubmodule } from './git.js';
 import { lockMissing, updatePlugins } from './lock-cmd.js';
 import { detectObsidianVersion, isAppVersion } from './obsidian-version.js';
 import { resolveConfigDir } from './paths.js';
 import { pruneVault } from './prune.js';
-import { assertRegistry, findRegistryRoot, loadRegistry, privateCheckout } from './registry.js';
+import { assertRegistry, findRegistryRoot, loadRegistry, PRIVATE_CHECKOUT, privateCheckout } from './registry.js';
 import { addSnippet, snippetNameFromRef } from './snippet-cmd.js';
 import { deepEqual } from './settings-merge.js';
-import { loadConfig, loadState, registryIdFromPath, samePath, saveConfig, saveState, selectRegistry, selectVault } from './store.js';
+import { loadConfig, loadState, loadVaultState, registryIdFromPath, samePath, saveConfig, saveState, saveVaultState, selectRegistry, selectVault } from './store.js';
 import { addTheme, updateThemes } from './theme-cmd.js';
 import type { LocalConfig, RegistryBinding, VaultState } from './types.js';
 
@@ -161,6 +161,46 @@ async function listVaults(configDir: string, registryName?: string): Promise<voi
   }
 }
 
+async function listProfiles(configDir: string, options: { vault?: string; registry?: string }): Promise<void> {
+  const config = await loadConfig(configDir);
+  const vault = options.vault ? selectVault(config, options.vault) : undefined;
+  const inside = await findRegistryRoot(process.cwd());
+  const bound = selectRegistry(config, { name: options.registry, vault, inside });
+  await assertRegistry(bound.path);
+  const registry = await loadRegistry(bound.path);
+  if (registry.profiles.size === 0) throw new AppError(`仓库 ${bound.id} 没有可用 Profile`);
+
+  for (const name of [...registry.profiles.keys()].sort()) {
+    const activeVaults = config.vaults.filter((item) => item.registry === bound.id && item.profile === name);
+    const status = vault?.profile === name
+      ? `  (当前: ${vault.id})`
+      : activeVaults.length > 0
+        ? `  (使用中: ${activeVaults.map((item) => item.id).join(', ')})`
+        : '';
+    console.log(`${name}${status}`);
+  }
+}
+
+async function useProfile(configDir: string, profileName: string, vaultId?: string): Promise<void> {
+  const config = await loadConfig(configDir);
+  const vault = selectVault(config, vaultId);
+  const bound = selectRegistry(config, { vault });
+  await assertRegistry(bound.path);
+  const registry = await loadRegistry(bound.path);
+  if (!registry.profiles.has(profileName)) {
+    throw new AppError(`Profile 不存在: ${profileName}。运行 hom profile list --vault ${vault.id} 查看可用 Profile`);
+  }
+  if (vault.profile === profileName) {
+    console.log(`${vault.id} 已在使用 Profile ${profileName}。`);
+    return;
+  }
+  const previous = vault.profile;
+  vault.profile = profileName;
+  await saveConfig(configDir, config);
+  console.log(`${vault.id}: ${previous} -> ${profileName}`);
+  console.log(`运行 hom diff --vault ${vault.id} 预览，再运行 hom apply --vault ${vault.id} 同步。`);
+}
+
 async function resolveObsidianVersion(config: LocalConfig, explicit?: string): Promise<void> {
   const given = explicit?.trim();
   if (given) {
@@ -174,17 +214,27 @@ async function resolveObsidianVersion(config: LocalConfig, explicit?: string): P
   console.log(`已检测到 Obsidian ${detected}。`);
 }
 
+async function persistVaultState(configDir: string, vaultId: string, vaultPath: string, next: VaultState): Promise<void> {
+  await saveVaultState(vaultPath, next);
+  try {
+    const state = await loadState(configDir);
+    state.vaults[vaultId] = next;
+    await saveState(configDir, state);
+  } catch {
+    // 若本机旧 state.json 不可写/格式损坏，不阻塞已写入的 Vault 内状态
+  }
+}
+
 async function withVault(configDir: string, vaultId: string | undefined, registryName: string | undefined, mode: 'diff' | 'apply' | 'check'): Promise<number> {
   const config = await loadConfig(configDir);
   const savedVersion = config.obsidianVersion;
   await resolveObsidianVersion(config);
-  if (config.obsidianVersion !== savedVersion) await saveConfig(configDir, config);
+  if (mode === 'apply' && config.obsidianVersion !== savedVersion) await saveConfig(configDir, config);
   const vault = selectVault(config, vaultId);
   const bound = selectRegistry(config, { name: registryName, vault });
   await assertRegistry(bound.path);
   const registry = await loadRegistry(bound.path);
-  const state = await loadState(configDir);
-  const previous = state.vaults[vault.id] ?? { installedByTool: [] };
+  const previous = await loadVaultState(vault.path, configDir, vault.id);
   const installed = previous.installedByTool ?? [];
   const result = await deployVault({
     mode,
@@ -199,8 +249,7 @@ async function withVault(configDir: string, vaultId: string | undefined, registr
     log: (line) => console.log(line),
   });
   if (mode === 'apply' && !deepEqual(previous, result.vaultState)) {
-    state.vaults[vault.id] = result.vaultState;
-    await saveState(configDir, state);
+    await persistVaultState(configDir, vault.id, vault.path, result.vaultState);
   }
   return result.exitCode;
 }
@@ -218,32 +267,44 @@ export async function run(argv: string[]): Promise<number> {
   const program = new Command();
   program
     .name('hom')
-    .description('把 Registry 中的插件、主题和片段部署到 Obsidian Vault')
+    .description('管理 Obsidian Vault 使用的插件、主题、片段与 Profile')
     .version(pkg.version)
     .option('--config-dir <dir>', '本机配置目录，默认使用系统配置目录')
+    .addHelpText('after', [
+      '',
+      '常用流程:',
+      '  hom init notes /path/to/vault --profile default',
+      '  hom profile list --vault notes',
+      '  hom profile use blog --vault notes',
+      '  hom diff --vault notes',
+      '  hom apply --vault notes',
+      '  hom check --vault notes',
+      '',
+      '切换 Profile 后先用 diff 预览，再用 apply 同步。每类命令的详细用法：hom <命令> --help',
+    ].join('\n'))
     .exitOverride();
 
   let configDirFlag: string | undefined;
   let commandArgv = argv;
 
   program
-    .command('init')
+    .command('init <vault> <vaultPath>')
     .description('登记 Vault 和 Profile。在仓库目录中执行时不必指定根目录')
     .option('--registry <path-or-name>', '仓库路径或已有名字。省略时从当前目录向上查找')
     .option('--name <id>', '本机仓库名字。只有一个仓库且省略时，用目录名')
-    .requiredOption('--vault <id>', 'Vault 标识')
-    .requiredOption('--path <dir>', 'Vault 目录')
-    .requiredOption('--profile <name>', 'Profile 名称')
+    .option('--profile <name>', 'Profile 名称', 'default')
     .option('--obsidian-version <version>', '本机 Obsidian 版本。省略时从 Obsidian 配置目录自动检测')
-    .action(async (opts: {
+    .action(async (vault: string, vaultPath: string, opts: {
       registry?: string;
       name?: string;
-      vault: string;
-      path: string;
       profile: string;
       obsidianVersion?: string;
     }) => {
-      await upsertVault(resolveConfigDir(configDirFlag), opts);
+      await upsertVault(resolveConfigDir(configDirFlag), {
+        ...opts,
+        vault,
+        path: vaultPath,
+      });
     });
 
   program
@@ -254,9 +315,36 @@ export async function run(argv: string[]): Promise<number> {
       await listVaults(resolveConfigDir(configDirFlag), opts.registry);
     });
 
+  const profile = program
+    .command('profile')
+    .description('查看可用 Profile，或切换 Vault 使用的 Profile')
+    .addHelpText('after', [
+      '',
+      '示例:',
+      '  hom profile list --vault notes',
+      '  hom profile use blog --vault notes',
+      '  hom diff --vault notes',
+      '  hom apply --vault notes',
+    ].join('\n'));
+  profile
+    .command('list')
+    .description('列出某个仓库中的 Profile')
+    .option('--vault <id>', '按该 Vault 所属仓库列出 Profile')
+    .option('--registry <name>', '本机仓库名字；多份仓库时可指定')
+    .action(async (opts: { vault?: string; registry?: string }) => {
+      await listProfiles(resolveConfigDir(configDirFlag), opts);
+    });
+  profile
+    .command('use <name>')
+    .description('切换 Vault 使用的 Profile；随后运行 diff 和 apply 同步')
+    .option('--vault <id>', 'Vault 标识；只有一个 Vault 时可省略')
+    .action(async (name: string, opts: { vault?: string }) => {
+      await useProfile(resolveConfigDir(configDirFlag), name, opts.vault);
+    });
+
   program
     .command('pull')
-    .description('快进拉取公开仓库，再快进 HesObsidianProfiles 子模块，不修改 Vault')
+    .description('快进拉取公开仓库，并按父仓库指针更新已初始化的 HesObsidianProfiles 子模块，不修改 Vault')
     .option('--registry <name>', '本机仓库名字。只有一个仓库，或当前目录就在该仓库中时可省略')
     .action(async (opts: { registry?: string }) => {
       const config = await loadConfig(resolveConfigDir(configDirFlag));
@@ -264,7 +352,12 @@ export async function run(argv: string[]): Promise<number> {
       const bound = selectRegistry(config, { name: opts.registry, inside });
       await pullRegistry(bound.path, '公开仓库');
       const checkout = await privateCheckout(bound.path);
-      if (checkout) await pullRegistry(checkout, '私有检出');
+      if (!checkout || !(await hasGitDir(checkout))) return;
+      if (await isGitSubmodule(bound.path, PRIVATE_CHECKOUT)) {
+        await updateSubmodule(bound.path, PRIVATE_CHECKOUT, '私有子模块');
+      } else {
+        await pullRegistry(checkout, '私有检出');
+      }
     });
 
   for (const mode of ['diff', 'apply', 'check'] as const) {
@@ -312,16 +405,28 @@ export async function run(argv: string[]): Promise<number> {
 
   program
     .command('update')
-    .description('把插件锁推进到最新 Release')
-    .argument('[id]', '插件 ID')
+    .description('把插件锁推进到最新 Release，或按 id@tag / --from-vault 锁定指定版本')
+    .argument('[id]', '插件 ID，可写成 id@tag 锁定指定版本')
     .option('--all', '处理清单中的全部插件')
+    .option('--from-vault', '接纳 Vault 中当前已安装的插件版本')
+    .option('--vault <id>', '配合 --from-vault 使用的 Vault 标识；只有一个 Vault 时可省略')
     .option('--registry <name>', '本机仓库名字。只有一个仓库，或当前目录就在该仓库中时可省略')
-    .action(async (id: string | undefined, opts: { all?: boolean; registry?: string }) => {
+    .action(async (id: string | undefined, opts: { all?: boolean; fromVault?: boolean; vault?: string; registry?: string }) => {
       if (opts.all && id) throw new AppError('不能同时指定插件 ID 和 --all');
       if (!opts.all && !id) throw new AppError('请指定插件 ID，或使用 --all');
-      const registry = await withRegistry(resolveConfigDir(configDirFlag), opts.registry);
+      if (opts.all && opts.fromVault) throw new AppError('不能同时使用 --all 和 --from-vault');
+      const configDir = resolveConfigDir(configDirFlag);
+      let fromVaultPath: string | undefined;
+      let registryName = opts.registry;
+      if (opts.fromVault) {
+        const config = await loadConfig(configDir);
+        const vault = selectVault(config, opts.vault);
+        fromVaultPath = vault.path;
+        registryName ??= vault.registry;
+      }
+      const registry = await withRegistry(configDir, registryName);
       const ids = opts.all ? [...registry.plugins.keys()] : [id as string];
-      exitCode = await updatePlugins(registry, ids, (line) => console.log(line));
+      exitCode = await updatePlugins(registry, ids, (line) => console.log(line), globalThis.fetch, { fromVaultPath });
     });
 
   program
@@ -336,12 +441,18 @@ export async function run(argv: string[]): Promise<number> {
       const bound = selectRegistry(config, { name: opts.registry, vault });
       await assertRegistry(bound.path);
       const registry = await loadRegistry(bound.path);
-      exitCode = await exportVault({
+      const previous = await loadVaultState(vault.path, configDir, vault.id);
+      const result = await exportVault({
         registry,
         vaultPath: vault.path,
         profileName: vault.profile,
+        vaultState: previous,
         log: (line) => console.log(line),
       });
+      exitCode = result.exitCode;
+      if (!deepEqual(previous, result.state)) {
+        await persistVaultState(configDir, vault.id, vault.path, result.state);
+      }
     });
 
   program
@@ -349,25 +460,29 @@ export async function run(argv: string[]): Promise<number> {
     .description('删除 CLI 安装且已不在 Profile 中的插件、主题和片段')
     .option('--vault <id>', 'Vault 标识；只有一个 Vault 时可省略')
     .option('--registry <name>', '本机仓库名字。由 Vault 可以确定时省略')
-    .action(async (opts: { vault?: string; registry?: string }) => {
+    .option('--dry-run', '只打印将要删除的内容，不修改 Vault')
+    .action(async (opts: { vault?: string; registry?: string; dryRun?: boolean }) => {
       const configDir = resolveConfigDir(configDirFlag);
       const config = await loadConfig(configDir);
       const vault = selectVault(config, opts.vault);
       const bound = selectRegistry(config, { name: opts.registry, vault });
       await assertRegistry(bound.path);
       const registry = await loadRegistry(bound.path);
-      const state = await loadState(configDir);
-      const previous = state.vaults[vault.id] ?? { installedByTool: [] };
+      const previous = await loadVaultState(vault.path, configDir, vault.id);
       const installed = previous.installedByTool ?? [];
       const result = await pruneVault({
         registry,
         vault,
         installedByTool: installed,
+        retiredPlugins: previous.retiredPlugins ?? [],
         installedThemes: previous.installedThemes ?? [],
         installedSnippets: previous.installedSnippets ?? [],
+        retiredSnippets: previous.retiredSnippets ?? [],
         snippetHashes: previous.snippets ?? {},
         isVaultBusy: inspectVaultBusy,
         log: (line) => console.log(line),
+        dryRun: opts.dryRun === true,
+        backupDir: path.join(configDir, 'backups'),
       });
       const removed = installed.filter((id) => !result.installedByTool.includes(id));
       const settings = { ...(previous.settings ?? {}) };
@@ -376,17 +491,20 @@ export async function run(argv: string[]): Promise<number> {
         ...previous,
         installedByTool: result.installedByTool,
       };
+      if (result.retiredPlugins.length > 0) next.retiredPlugins = result.retiredPlugins;
+      else delete next.retiredPlugins;
       if (Object.keys(settings).length > 0) next.settings = settings;
       else delete next.settings;
       if (result.installedThemes.length > 0) next.installedThemes = result.installedThemes;
       else delete next.installedThemes;
       if (result.installedSnippets.length > 0) next.installedSnippets = result.installedSnippets;
       else delete next.installedSnippets;
+      if (result.retiredSnippets.length > 0) next.retiredSnippets = result.retiredSnippets;
+      else delete next.retiredSnippets;
       if (Object.keys(result.snippetHashes).length > 0) next.snippets = result.snippetHashes;
       else delete next.snippets;
       if (!deepEqual(previous, next)) {
-        state.vaults[vault.id] = next;
-        await saveState(configDir, state);
+        await persistVaultState(configDir, vault.id, vault.path, next);
       }
       exitCode = result.exitCode;
     });

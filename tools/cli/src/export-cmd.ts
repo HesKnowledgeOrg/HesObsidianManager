@@ -3,40 +3,77 @@ import path from 'node:path';
 import { AppError } from './errors.js';
 import { fetchCommunityIndex } from './github-api.js';
 import { sha256 } from './hash.js';
-import { readJson, writeJsonAtomic } from './json-file.js';
+import { readJson, writeBufferAtomic, writeJsonAtomic } from './json-file.js';
 import { formatErrors, layerRoot, loadSchemas, resolveHotkeyName, resolveHotkeys, resolveSnippets, type LoadedRegistry } from './registry.js';
+import { deepEqual } from './settings-merge.js';
 import { canonicalizeChords, sameChords } from './surface.js';
 import { readHotkeys } from './surface-io.js';
-import type { HotkeyDocument } from './types.js';
+import type { HotkeyDocument, VaultState } from './types.js';
+import { errorCode, errorMessage, isRecord } from './util.js';
 import { assertPluginId } from './vault.js';
 
-const SECRET_KEY = /token|secret|password|api[-_]?key|credential|private[-_]?key/i;
+const SECRET_KEY = /token|secret|password|api[-_]?key|credential|private[-_]?key|auth|cookie|session|webhook|access[-_]?key/i;
 
 export function isSecretKey(key: string): boolean {
   return SECRET_KEY.test(key);
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+function findNestedSecretKey(value: unknown, prefix = ''): string | undefined {
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i += 1) {
+      const found = findNestedSecretKey(value[i], `${prefix}[${i}]`);
+      if (found) return found;
+    }
+    return undefined;
+  }
+  if (!isRecord(value)) return undefined;
+  for (const [k, v] of Object.entries(value)) {
+    const label = prefix ? `${prefix}.${k}` : k;
+    if (isSecretKey(k)) return label;
+    const nested = findNestedSecretKey(v, label);
+    if (nested) return nested;
+  }
+  return undefined;
+}
+
+function cloneState(state?: VaultState): VaultState {
+  const next: VaultState = { installedByTool: [...(state?.installedByTool ?? [])] };
+  if (state?.settings) {
+    next.settings = Object.fromEntries(
+      Object.entries(state.settings).map(([id, snap]) => [id, { ...snap }]),
+    );
+  }
+  if (state?.installedThemes) next.installedThemes = [...state.installedThemes];
+  if (state?.installedSnippets) next.installedSnippets = [...state.installedSnippets];
+  if (state?.snippets) next.snippets = { ...state.snippets };
+  if (state?.hotkeys) next.hotkeys = { ...state.hotkeys };
+  if (state?.cssTheme !== undefined) next.cssTheme = state.cssTheme;
+  return next;
+}
+
+export interface ExportResult {
+  exitCode: number;
+  state: VaultState;
 }
 
 export async function exportVault(input: {
   registry: LoadedRegistry;
   vaultPath: string;
   profileName?: string;
+  vaultState?: VaultState;
   log: (line: string) => void;
   fetchImpl?: typeof fetch;
-}): Promise<number> {
+}): Promise<ExportResult> {
   const fetchImpl = input.fetchImpl ?? globalThis.fetch;
   const community = await fetchCommunityIndex(fetchImpl);
   const schemas = await loadSchemas(input.registry.root);
+  const nextState = cloneState(input.vaultState);
   const pluginsDir = path.join(input.vaultPath, '.obsidian', 'plugins');
   let names: string[] = [];
   try {
     names = await fs.readdir(pluginsDir);
   } catch (error) {
-    const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : '';
-    if (code === 'ENOENT') {
+    if (errorCode(error) === 'ENOENT') {
       input.log('Vault 里没有插件目录。');
     } else {
       throw new AppError(`无法读取 ${pluginsDir}`);
@@ -55,7 +92,7 @@ export async function exportVault(input: {
     } catch (error) {
       if (error instanceof AppError && error.message.startsWith('找不到文件')) continue;
       failed += 1;
-      input.log(`${name}  失败  ${error instanceof Error ? error.message : String(error)}`);
+      input.log(`${name}  失败  ${errorMessage(error)}`);
       continue;
     }
     if (!isRecord(manifest) || manifest.id !== name) {
@@ -68,7 +105,7 @@ export async function exportVault(input: {
       assertPluginId(name);
     } catch (error) {
       failed += 1;
-      input.log(`${name}  失败  ${error instanceof Error ? error.message : String(error)}`);
+      input.log(`${name}  失败  ${errorMessage(error)}`);
       continue;
     }
     const catalogPath = path.join(input.registry.root, 'registry', 'plugins', `${name}.json`);
@@ -99,14 +136,26 @@ export async function exportVault(input: {
     if (existing.settings === 'off') continue;
     const settingsLayer = input.registry.layers.settings.get(name) ?? 'public';
     const settingsPath = path.join(layerRoot(input.registry, settingsLayer), 'settings', 'plugins', `${name}.json`);
-    const problem = await exportSettings(name, settingsPath, path.join(dir, 'data.json'), schemas, input.log);
+    const pluginSnapshot = nextState.settings?.[name];
+    const problem = await exportSettings(name, settingsPath, path.join(dir, 'data.json'), schemas, pluginSnapshot, input.log, (updated) => {
+      if (!nextState.settings) nextState.settings = {};
+      nextState.settings[name] = { ...(nextState.settings[name] ?? {}), ...updated };
+    });
     if (problem) failed += 1;
   }
-  if (input.profileName) failed += await exportSurface(input.registry, input.vaultPath, input.profileName, input.log);
-  return failed === 0 ? 0 : 1;
+  if (input.profileName) {
+    failed += await exportSurface(input.registry, input.vaultPath, input.profileName, nextState, input.log);
+  }
+  return { exitCode: failed === 0 ? 0 : 1, state: nextState };
 }
 
-async function exportSurface(registry: LoadedRegistry, vaultPath: string, profileName: string, log: (line: string) => void): Promise<number> {
+async function exportSurface(
+  registry: LoadedRegistry,
+  vaultPath: string,
+  profileName: string,
+  nextState: VaultState,
+  log: (line: string) => void,
+): Promise<number> {
   let failed = 0;
   const snippets = resolveSnippets(profileName, registry.profiles);
   for (const name of [...snippets.keys()].sort()) {
@@ -127,11 +176,31 @@ async function exportSurface(registry: LoadedRegistry, vaultPath: string, profil
       log(`${name}  仓库里没有片段文件，正文未改`);
       continue;
     }
-    if (sha256(vaultBody) === sha256(repoBody)) {
+    const vaultHash = sha256(vaultBody);
+    const repoHash = sha256(repoBody);
+    if (vaultHash === repoHash) {
       log(`${name}  片段没有变化`);
       continue;
     }
-    await fs.writeFile(repoFile, vaultBody);
+    const snapshot = nextState.snippets?.[name];
+    if (snapshot !== undefined) {
+      const localSame = vaultHash === snapshot;
+      const repoSame = repoHash === snapshot;
+      if (localSame && !repoSame) {
+        log(`${name}  仓库片段较新，Vault 未改，已跳过（请先 apply）`);
+        continue;
+      }
+      if (!localSame && !repoSame) {
+        log(`${name}  冲突  片段在 Vault 和仓库两边都已修改，未覆盖`);
+        failed += 1;
+        continue;
+      }
+    }
+    await writeBufferAtomic(repoFile, vaultBody);
+    if (snapshot !== undefined) {
+      if (!nextState.snippets) nextState.snippets = {};
+      nextState.snippets[name] = vaultHash;
+    }
     log(`${name}  更新片段`);
   }
   const hotkeyName = resolveHotkeyName(profileName, registry.profiles);
@@ -153,9 +222,31 @@ async function exportSurface(registry: LoadedRegistry, vaultPath: string, profil
     if (!owner) continue;
     const current = owner.commands[id];
     if (current && sameChords(current, local)) continue;
+    const snapshot = nextState.hotkeys?.[id];
+    if (snapshot !== undefined) {
+      const localSame = sameChords(local, snapshot);
+      const repoSame = current !== undefined && sameChords(current, snapshot);
+      if (localSame && !repoSame) {
+        log(`${id}  仓库快捷键较新，Vault 未改，已跳过（请先 apply）`);
+        continue;
+      }
+      if (!localSame && !repoSame) {
+        log(`${id}  冲突  快捷键在 Vault 和仓库两边都已修改，未覆盖`);
+        failed += 1;
+        continue;
+      }
+    }
     owner.commands[id] = local;
     dirty.add(owner.name);
-    log(`${id}  更新快捷键`);
+    if (snapshot !== undefined) {
+      if (!nextState.hotkeys) nextState.hotkeys = {};
+      nextState.hotkeys[id] = local;
+    }
+    if (owner.name !== hotkeyName) {
+      log(`${id}  更新快捷键（写回上游文档 ${owner.name}）`);
+    } else {
+      log(`${id}  更新快捷键`);
+    }
   }
   for (const name of dirty) {
     const doc = registry.hotkeys.get(name);
@@ -192,7 +283,9 @@ async function exportSettings(
   settingsPath: string,
   dataPath: string,
   schemas: Awaited<ReturnType<typeof loadSchemas>>,
+  snapshot: Readonly<Record<string, unknown>> | undefined,
   log: (line: string) => void,
+  onSnapshotUpdate: (updated: Record<string, unknown>) => void,
 ): Promise<boolean> {
   const template = await readJson(settingsPath);
   if (!isRecord(template) || !Array.isArray(template.keys) || !isRecord(template.values)) {
@@ -213,7 +306,7 @@ async function exportSettings(
       log(`${id}  没有 data.json，配置未改`);
       return false;
     }
-    log(`${id}  配置未改  ${error instanceof Error ? error.message : String(error)}`);
+    log(`${id}  配置未改  ${errorMessage(error)}`);
     return true;
   }
   if (!isRecord(data)) {
@@ -221,12 +314,42 @@ async function exportSettings(
     return true;
   }
   const values = { ...template.values };
+  const exportedKeys: string[] = [];
+  const updatedSnapshots: Record<string, unknown> = {};
+  let hadProblem = false;
   for (const key of keys) {
-    if (Object.prototype.hasOwnProperty.call(data, key)) values[key] = data[key];
+    if (!Object.prototype.hasOwnProperty.call(data, key)) continue;
+    const localVal = data[key];
+    const repoVal = template.values[key];
+    if (deepEqual(localVal, repoVal)) continue;
+    const nestedSecret = findNestedSecretKey(localVal, key);
+    if (nestedSecret) {
+      log(`${id}  配置字段 ${nestedSecret} 包含敏感键，不允许入库，已跳过`);
+      hadProblem = true;
+      continue;
+    }
+    const hasSnapshot = snapshot !== undefined && Object.prototype.hasOwnProperty.call(snapshot, key);
+    if (hasSnapshot) {
+      const snapVal = snapshot[key];
+      const localSame = deepEqual(localVal, snapVal);
+      const repoSame = deepEqual(repoVal, snapVal);
+      if (localSame && !repoSame) {
+        log(`${id}.${key}  仓库配置较新，Vault 未改，已跳过（请先 apply）`);
+        continue;
+      }
+      if (!localSame && !repoSame) {
+        log(`${id}.${key}  冲突  配置在 Vault 和仓库两边都已修改，未覆盖`);
+        hadProblem = true;
+        continue;
+      }
+      updatedSnapshots[key] = localVal;
+    }
+    values[key] = localVal;
+    exportedKeys.push(key);
   }
-  if (JSON.stringify(values) === JSON.stringify(template.values)) {
-    log(`${id}  配置没有变化`);
-    return false;
+  if (exportedKeys.length === 0) {
+    if (!hadProblem) log(`${id}  配置没有变化`);
+    return hadProblem;
   }
   const next = { keys, values };
   if (!schemas.settings(next)) {
@@ -234,6 +357,7 @@ async function exportSettings(
     return true;
   }
   await writeJsonAtomic(settingsPath, next);
-  log(`${id}  更新配置 ${keys.join(', ')}`);
-  return false;
+  if (Object.keys(updatedSnapshots).length > 0) onSnapshotUpdate(updatedSnapshots);
+  log(`${id}  更新配置 ${exportedKeys.join(', ')}`);
+  return hadProblem;
 }

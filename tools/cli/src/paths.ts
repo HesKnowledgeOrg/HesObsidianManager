@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -41,8 +42,35 @@ export function obsidianConfigPath(
   return path.join(configHome, 'obsidian', 'obsidian.json');
 }
 
+/** 列出 Obsidian 可能使用的 obsidian.json 路径（Linux 额外覆盖 Flatpak / Snap）。 */
+export function obsidianConfigPaths(
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+  homedir: string = os.homedir(),
+): string[] {
+  const primary = obsidianConfigPath(platform, env, homedir);
+  if (platform !== 'linux') return [primary];
+  return [
+    primary,
+    path.join(homedir, '.var', 'app', 'md.obsidian.Obsidian', 'config', 'obsidian', 'obsidian.json'),
+    path.join(homedir, 'snap', 'obsidian', 'current', '.config', 'obsidian', 'obsidian.json'),
+  ];
+}
+
+function canonicalPath(value: string, platform: NodeJS.Platform): string {
+  if (platform === process.platform) {
+    const resolved = path.resolve(value);
+    try {
+      return fs.realpathSync(resolved);
+    } catch {
+      return resolved;
+    }
+  }
+  return platform === 'win32' ? path.win32.resolve(value) : path.posix.resolve(value);
+}
+
 export function samePath(left: string, right: string, platform: NodeJS.Platform = process.platform): boolean {
-  const a = path.resolve(left);
-  const b = path.resolve(right);
-  return platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
+  const a = canonicalPath(left, platform);
+  const b = canonicalPath(right, platform);
+  return platform === 'win32' || platform === 'darwin' ? a.toLowerCase() === b.toLowerCase() : a === b;
 }

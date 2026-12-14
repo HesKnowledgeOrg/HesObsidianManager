@@ -130,6 +130,16 @@ export async function themeFilesReady(vaultPath: string, themeName: string, entr
   return true;
 }
 
+export async function themeDirPresent(vaultPath: string, themeName: string): Promise<boolean> {
+  assertThemeName(themeName);
+  try {
+    const stat = await fs.stat(path.join(vaultPath, '.obsidian', 'themes', themeName));
+    return stat.isDirectory();
+  } catch {
+    return false;
+  }
+}
+
 export async function writeSnippetFile(vaultPath: string, name: string, body: Buffer): Promise<void> {
   await writeBufferAtomic(path.join(vaultPath, '.obsidian', 'snippets', `${name}.css`), body);
 }

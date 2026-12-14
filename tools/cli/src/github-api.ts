@@ -67,7 +67,10 @@ export async function fetchLatestTag(repo: string, fetchImpl: typeof fetch = glo
   if (!REPO_PATTERN.test(repo)) throw new AppError(`仓库名无效: ${repo}`);
   const url = `https://api.github.com/repos/${repo}/releases/latest`;
   const response = await fetchImpl(url, requestInit(url));
-  if (!response.ok) throw new AppError(`无法读取 ${repo} 的最新 Release ${response.status}`);
+  if (!response.ok) {
+    const hint = response.status === 403 ? '（可能触发 GitHub API 限额，可设置环境变量 GITHUB_TOKEN 后重试）' : '';
+    throw new AppError(`无法读取 ${repo} 的最新 Release ${response.status}${hint}`);
+  }
   const body = (await response.json()) as { tag_name?: unknown; draft?: unknown };
   if (body.draft === true) throw new AppError(`${repo} 的最新 Release 是草稿`);
   if (typeof body.tag_name !== 'string' || !TAG_PATTERN.test(body.tag_name)) {

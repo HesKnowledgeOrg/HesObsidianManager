@@ -18,6 +18,7 @@ import {
   readHotkeys,
   readRepoSnippetHash,
   readSnippetHash,
+  themeDirPresent,
   themeFilesReady,
   verifyThemeRelease,
   writeAppearance,
@@ -74,6 +75,7 @@ export async function prepareSurface(input: {
     themeRecord !== undefined && themeLock !== undefined
       ? await themeFilesReady(input.vaultPath, themeRecord.name, themeLock)
       : true;
+  const themeDirExists = themeRecord !== undefined ? await themeDirPresent(input.vaultPath, themeRecord.name) : false;
   const hasCssThemeSnapshot = Object.prototype.hasOwnProperty.call(input.state, 'cssTheme') && typeof input.state.cssTheme === 'string';
   const plan = planSurface({
     snippets,
@@ -81,6 +83,7 @@ export async function prepareSurface(input: {
     vaultSnippetHashes,
     snippetSnapshots: input.state.snippets ?? {},
     installedSnippets: input.state.installedSnippets ?? [],
+    retiredSnippets: input.state.retiredSnippets ?? [],
     hotkeys,
     vaultHotkeys: hotkeyView.commands,
     unreadableHotkeys: hotkeyView.unreadable,
@@ -90,6 +93,7 @@ export async function prepareSurface(input: {
     themeRecord,
     themeLock,
     themeReady: ready,
+    themeDirExists,
     vaultCssTheme: appearance.cssTheme,
     cssThemeSnapshot: input.state.cssTheme,
     hasCssThemeSnapshot,
@@ -166,6 +170,7 @@ export async function applySurface(input: {
       deferred: true,
       state: surfaceState(input.previous, {
         installedSnippets: [...installedSnippets],
+        retiredSnippets: input.previous.retiredSnippets ?? [],
         snippetHashes,
         installedThemes: [...installedThemes],
         hotkeys: input.previous.hotkeys ?? {},
@@ -189,6 +194,7 @@ export async function applySurface(input: {
     deferred: false,
     state: surfaceState(input.previous, {
       installedSnippets: [...installedSnippets],
+      retiredSnippets: plan.retiredSnippets,
       snippetHashes,
       installedThemes: [...installedThemes],
       hotkeys: plan.hotkeySnapshots,
@@ -206,6 +212,7 @@ function surfaceState(
   previous: VaultState,
   next: {
     installedSnippets: string[];
+    retiredSnippets: string[];
     snippetHashes: Record<string, string>;
     installedThemes: string[];
     hotkeys: Record<string, HotkeyChord[]>;
@@ -216,6 +223,8 @@ function surfaceState(
   const state: VaultState = { ...previous, installedByTool: previous.installedByTool };
   if (next.installedSnippets.length > 0) state.installedSnippets = [...next.installedSnippets].sort();
   else delete state.installedSnippets;
+  if (next.retiredSnippets.length > 0) state.retiredSnippets = [...next.retiredSnippets].sort();
+  else delete state.retiredSnippets;
   if (Object.keys(next.snippetHashes).length > 0) state.snippets = next.snippetHashes;
   else delete state.snippets;
   if (next.installedThemes.length > 0) state.installedThemes = [...next.installedThemes].sort();

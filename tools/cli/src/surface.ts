@@ -24,6 +24,7 @@ export interface HotkeyMutation {
 export interface SurfacePlan extends SurfaceNotice {
   snippetWrites: { name: string; hash: string }[];
   ownedSnippets: string[];
+  retiredSnippets: string[];
   snippetHashes: Record<string, string>;
   snippetList?: string[];
   hotkeyMutations: HotkeyMutation[];
@@ -50,6 +51,7 @@ export function nextSnippetList(
   current: readonly string[],
   resolved: Map<string, boolean>,
   managedNames: readonly string[],
+  alreadyRetired: ReadonlySet<string> = new Set(),
 ): string[] {
   let next = [...current];
   for (const [name, enabled] of resolved) {
@@ -60,7 +62,9 @@ export function nextSnippetList(
     }
   }
   for (const name of managedNames) {
-    if (!resolved.has(name)) next = next.filter((item) => item !== name);
+    if (!resolved.has(name) && !alreadyRetired.has(name)) {
+      next = next.filter((item) => item !== name);
+    }
   }
   return next;
 }
@@ -93,6 +97,7 @@ export function planSurface(input: {
   vaultSnippetHashes: Map<string, string>;
   snippetSnapshots: Record<string, string>;
   installedSnippets: readonly string[];
+  retiredSnippets?: readonly string[];
   hotkeys: Map<string, HotkeyChord[]> | undefined;
   vaultHotkeys: Map<string, HotkeyChord[]>;
   unreadableHotkeys?: ReadonlySet<string>;
@@ -102,6 +107,7 @@ export function planSurface(input: {
   themeRecord?: ThemeRecord;
   themeLock?: ThemeLockEntry;
   themeReady: boolean;
+  themeDirExists?: boolean;
   vaultCssTheme?: string;
   cssThemeSnapshot?: string;
   hasCssThemeSnapshot: boolean;
@@ -151,9 +157,10 @@ export function planSurface(input: {
   }
 
   let snippetList: string[] | undefined;
+  const retiredSnippets = new Set((input.retiredSnippets ?? []).filter((name) => !input.snippets.has(name)));
   if (input.snippetList && (input.snippets.size > 0 || input.installedSnippets.length > 0 || Object.keys(input.snippetSnapshots).length > 0)) {
     const managed = new Set([...input.installedSnippets, ...Object.keys(input.snippetSnapshots)]);
-    const next = nextSnippetList(input.snippetList, input.snippets, [...managed]);
+    const next = nextSnippetList(input.snippetList, input.snippets, [...managed], retiredSnippets);
     if (!deepEqual(input.snippetList, next)) {
       snippetList = next;
       for (const [name, enabled] of input.snippets) {
@@ -162,8 +169,9 @@ export function planSurface(input: {
         if (!enabled && has) items.push({ id: name, action: 'snippet-off', detail: '移出启用列表' });
       }
       for (const name of managed) {
-        if (!input.snippets.has(name) && input.snippetList.includes(name)) {
+        if (!input.snippets.has(name) && !retiredSnippets.has(name) && input.snippetList.includes(name)) {
           items.push({ id: name, action: 'snippet-off', detail: '已离开 Profile' });
+          retiredSnippets.add(name);
         }
       }
     }
@@ -237,8 +245,10 @@ export function planSurface(input: {
       });
     } else if (!input.themeReady) {
       themeFiles = [input.theme.id];
-      installedThemes.add(input.theme.id);
-      items.push({ id: input.theme.id, action: 'theme', detail: '安装主题文件' });
+      // 只有目录原本不存在、由 CLI 新建时才记为 CLI 所有；还原已有目录不改变所有权。
+      const fresh = input.themeDirExists !== true;
+      if (fresh) installedThemes.add(input.theme.id);
+      items.push({ id: input.theme.id, action: 'theme', detail: fresh ? '安装主题文件' : '还原主题文件' });
     }
     if (!blocked) {
       const desired = input.themeRecord.name;
@@ -287,6 +297,7 @@ export function planSurface(input: {
     notices,
     snippetWrites,
     ownedSnippets: [...installed],
+    retiredSnippets: [...retiredSnippets],
     snippetHashes,
     snippetList,
     hotkeyMutations,

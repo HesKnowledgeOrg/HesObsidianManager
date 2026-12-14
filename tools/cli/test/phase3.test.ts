@@ -55,8 +55,8 @@ describe('配置同步', () => {
       throw new Error('不应下载');
     }) as typeof fetch;
     try {
-      expect(await run(['--config-dir', configDir, 'init', '--registry', root, '--vault', 'fresh', '--path', fresh, '--profile', 'default', '--obsidian-version', '1.7.7'])).toBe(0);
-      expect(await run(['--config-dir', configDir, 'init', '--registry', root, '--vault', 'kept', '--path', kept, '--profile', 'default'])).toBe(0);
+      expect(await run(['--config-dir', configDir, 'init', '--registry', root, 'fresh', fresh, '--profile', 'default', '--obsidian-version', '1.7.7'])).toBe(0);
+      expect(await run(['--config-dir', configDir, 'init', '--registry', root, 'kept', kept, '--profile', 'default'])).toBe(0);
       expect(await run(['--config-dir', configDir, 'apply', '--vault', 'fresh'])).toBe(0);
       expect(JSON.parse(await fs.readFile(path.join(fresh, '.obsidian', 'plugins', 'alpha', 'data.json'), 'utf8'))).toEqual({
         format: 'yyyy-MM-dd',
@@ -120,7 +120,7 @@ describe('配置同步', () => {
       throw new Error('不应下载');
     }) as typeof fetch;
     try {
-      expect(await run(['--config-dir', configDir, 'init', '--registry', root, '--vault', 'notes', '--path', vault, '--profile', 'default', '--obsidian-version', '1.7.7'])).toBe(0);
+      expect(await run(['--config-dir', configDir, 'init', '--registry', root, 'notes', vault, '--profile', 'default', '--obsidian-version', '1.7.7'])).toBe(0);
       expect(await run(['--config-dir', configDir, 'diff', '--vault', 'notes'])).toBe(1);
       expect(await run(['--config-dir', configDir, 'apply', '--vault', 'notes'])).toBe(0);
       expect(JSON.parse(await fs.readFile(path.join(vault, '.obsidian', 'plugins', 'alpha', 'data.json'), 'utf8'))).toEqual({
@@ -243,7 +243,7 @@ describe('配置同步', () => {
     await writeJson(path.join(root, 'registry', 'plugins.lock.json'), lockFrom({ alpha: { repo: 'me/alpha', files } }));
     const vault = await vaultWith('alpha', files, '[]\n');
     const configDir = await temp('config-');
-    expect(await run(['--config-dir', configDir, 'init', '--registry', root, '--vault', 'notes', '--path', vault, '--profile', 'default', '--obsidian-version', '1.7.7'])).toBe(0);
+    expect(await run(['--config-dir', configDir, 'init', '--registry', root, 'notes', vault, '--profile', 'default', '--obsidian-version', '1.7.7'])).toBe(0);
     expect(await run(['--config-dir', configDir, 'apply', '--vault', 'notes'])).toBe(0);
     expect(await fs.readFile(path.join(vault, '.obsidian', 'plugins', 'alpha', 'data.json'), 'utf8')).toBe('[]\n');
   });

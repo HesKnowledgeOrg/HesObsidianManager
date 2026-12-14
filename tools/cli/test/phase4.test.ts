@@ -33,7 +33,7 @@ async function emptyRegistry(): Promise<string> {
 
 async function bind(root: string, vault: string, profile = 'default', version?: string): Promise<string> {
   const configDir = await temp('config-');
-  const args = ['--config-dir', configDir, 'init', '--registry', root, '--vault', 'notes', '--path', vault, '--profile', profile];
+  const args = ['--config-dir', configDir, 'init', '--registry', root, 'notes', vault, '--profile', profile];
   if (version) args.push('--obsidian-version', version);
   expect(await run(args)).toBe(0);
   return configDir;
@@ -251,7 +251,7 @@ describe('片段、快捷键和主题', () => {
       const legacyRoot = await emptyRegistry();
       const legacyConfig = await temp('config-');
       expect(
-        await run(['--config-dir', legacyConfig, 'init', '--registry', legacyRoot, '--vault', 'notes', '--path', await temp('vault-'), '--profile', 'default']),
+        await run(['--config-dir', legacyConfig, 'init', '--registry', legacyRoot, 'notes', await temp('vault-'), '--profile', 'default']),
       ).toBe(0);
       expect(await run(['--config-dir', legacyConfig, 'theme', 'add', 'Old Theme'])).toBe(2);
       await expect(fs.access(path.join(legacyRoot, 'registry', 'themes', 'old-theme.json'))).rejects.toThrow();
@@ -270,7 +270,7 @@ describe('片段、快捷键和主题', () => {
     let configDir = '';
     try {
       configDir = await temp('config-');
-      expect(await run(['--config-dir', configDir, 'init', '--registry', catalog, '--vault', 'notes', '--path', await temp('vault-'), '--profile', 'default'])).toBe(0);
+      expect(await run(['--config-dir', configDir, 'init', '--registry', catalog, 'notes', await temp('vault-'), '--profile', 'default'])).toBe(0);
       expect(await run(['--config-dir', configDir, 'theme', 'add', 'https://github.com/me/topaz'])).toBe(0);
     } finally {
       restoreAdd();
@@ -408,7 +408,7 @@ describe('片段、快捷键和主题', () => {
     await fs.mkdir(path.join(root, 'snippets'), { recursive: true });
     await fs.writeFile(path.join(root, 'snippets', 'wide.css'), 'keep\n');
     const configDir = await temp('config-');
-    expect(await run(['--config-dir', configDir, 'init', '--registry', root, '--vault', 'notes', '--path', await temp('vault-'), '--profile', 'default'])).toBe(0);
+    expect(await run(['--config-dir', configDir, 'init', '--registry', root, 'notes', await temp('vault-'), '--profile', 'default'])).toBe(0);
     expect(await run(['--config-dir', configDir, 'snippet', 'add', 'wide'])).toBe(0);
     expect(await fs.readFile(path.join(root, 'snippets', 'wide.css'), 'utf8')).toBe('keep\n');
     expect(await run(['--config-dir', configDir, 'snippet', 'add', 'quiet', '--disabled'])).toBe(0);

@@ -1,14 +1,22 @@
 import path from 'node:path';
 import { AppError } from './errors.js';
 import { fetchCommunityIndex, fetchLatestTag, type CommunityPlugin } from './github-api.js';
-import { writeJsonAtomic } from './json-file.js';
+import { readJson, writeJsonAtomic } from './json-file.js';
 import { pinPlugin } from './pin.js';
+import { compareVersions } from './plan.js';
 import { formatErrors, layerRoot, loadSchemas, type LayerName, type LoadedRegistry } from './registry.js';
 import type { LockFile, LockFileEntry, PluginRecord } from './types.js';
+import { errorMessage, isRecord } from './util.js';
+import { assertPluginId } from './vault.js';
+
+interface PinTarget {
+  plugin: PluginRecord;
+  explicitTag?: string;
+}
 
 async function pinTargets(
   registry: LoadedRegistry,
-  targets: PluginRecord[],
+  targets: PinTarget[],
   log: (line: string) => void,
   fetchImpl: typeof fetch,
 ): Promise<number> {
@@ -19,7 +27,7 @@ async function pinTargets(
   let community: Map<string, CommunityPlugin> | undefined;
   const updates = new Map<string, LockFileEntry>();
   let failed = 0;
-  for (const plugin of targets) {
+  for (const { plugin, explicitTag } of targets) {
     try {
       if (plugin.source === 'community') {
         community ??= await fetchCommunityIndex(fetchImpl);
@@ -27,19 +35,21 @@ async function pinTargets(
         if (!official) throw new AppError(`${plugin.id} 不在官方插件列表中`);
         if (official.repo !== plugin.repo) throw new AppError(`${plugin.id} 的仓库与官方列表不一致`);
       }
-      const tag = await fetchLatestTag(plugin.repo, fetchImpl);
+      const tag = explicitTag ?? (await fetchLatestTag(plugin.repo, fetchImpl));
       const current = registry.lock.plugins[plugin.id];
       if (current?.version === tag) {
         log(`${plugin.id}  已是 ${tag}`);
         continue;
+      }
+      if (!explicitTag && current && compareVersions(tag, current.version) < 0) {
+        throw new AppError(`最新 Release ${tag} 低于当前锁版本 ${current.version}，已阻止降级（如确认回退请使用 ${plugin.id}@${tag}）`);
       }
       const entry = await pinPlugin(plugin, tag, fetchImpl);
       updates.set(plugin.id, entry);
       log(current ? `${plugin.id}  ${current.version} -> ${tag}` : `${plugin.id}  锁定 ${tag}`);
     } catch (error) {
       failed += 1;
-      const message = error instanceof Error ? error.message : String(error);
-      log(`${plugin.id}  失败  ${message}`);
+      log(`${plugin.id}  失败  ${errorMessage(error)}`);
     }
   }
   if (updates.size > 0) {
@@ -71,23 +81,52 @@ async function pinTargets(
   return failed === 0 ? 0 : 1;
 }
 
+export function parsePluginSpec(spec: string): { id: string; tag?: string } {
+  const at = spec.indexOf('@');
+  if (at === -1) return { id: spec };
+  const id = spec.slice(0, at);
+  const tag = spec.slice(at + 1).trim();
+  if (!id || !tag) throw new AppError(`插件版本写法无效: ${spec}`);
+  return { id, tag };
+}
+
 export async function lockMissing(
   registry: LoadedRegistry,
   log: (line: string) => void,
   fetchImpl: typeof fetch = globalThis.fetch,
 ): Promise<number> {
-  const targets = [...registry.plugins.values()].filter((plugin) => registry.lock.plugins[plugin.id] === undefined);
+  const targets = [...registry.plugins.values()]
+    .filter((plugin) => registry.lock.plugins[plugin.id] === undefined)
+    .map((plugin) => ({ plugin }));
   return pinTargets(registry, targets, log, fetchImpl);
 }
 
 export async function updatePlugins(
   registry: LoadedRegistry,
-  ids: readonly string[],
+  specs: readonly string[],
   log: (line: string) => void,
   fetchImpl: typeof fetch = globalThis.fetch,
+  options?: { fromVaultPath?: string },
 ): Promise<number> {
-  const missing = ids.filter((id) => !registry.plugins.has(id));
+  const parsed = specs.map((spec) => parsePluginSpec(spec));
+  const missing = parsed.filter(({ id }) => !registry.plugins.has(id)).map(({ id }) => id);
   if (missing.length > 0) throw new AppError(`清单中没有插件: ${missing.join(', ')}`);
-  const targets = ids.map((id) => registry.plugins.get(id)).filter((plugin): plugin is PluginRecord => plugin !== undefined);
+  const targets: PinTarget[] = [];
+  for (const { id, tag } of parsed) {
+    const plugin = registry.plugins.get(id);
+    if (!plugin) continue;
+    let explicitTag = tag;
+    if (options?.fromVaultPath) {
+      if (explicitTag) throw new AppError('不能同时指定 @版本 和 --from-vault');
+      assertPluginId(id);
+      const manifestPath = path.join(options.fromVaultPath, '.obsidian', 'plugins', id, 'manifest.json');
+      const manifest = await readJson(manifestPath);
+      if (!isRecord(manifest) || typeof manifest.version !== 'string' || manifest.version.trim() === '') {
+        throw new AppError(`${manifestPath} 缺少有效的 version`);
+      }
+      explicitTag = manifest.version.trim();
+    }
+    targets.push({ plugin, explicitTag });
+  }
   return pinTargets(registry, targets, log, fetchImpl);
 }

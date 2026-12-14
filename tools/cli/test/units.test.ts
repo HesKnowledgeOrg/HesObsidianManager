@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { readOpenFlag } from '../src/busy.js';
 import { releaseFileUrl } from '../src/download.js';
 import { detectObsidianVersion } from '../src/obsidian-version.js';
-import { defaultConfigDir } from '../src/paths.js';
+import { defaultConfigDir, samePath } from '../src/paths.js';
 
 describe('defaultConfigDir', () => {
   it('三个系统使用各自的配置目录', () => {
@@ -30,9 +30,29 @@ describe('readOpenFlag', () => {
         b: { path: 'D:/Other', open: false },
       },
     };
-    expect(readOpenFlag(json, 'D:\\Notes')).toBe(true);
-    expect(readOpenFlag(json, 'D:/Other')).toBe(false);
-    expect(readOpenFlag([], 'D:/Notes')).toBe('invalid');
+    expect(readOpenFlag(json, 'D:\\Notes', 'win32')).toBe(true);
+    expect(readOpenFlag(json, 'D:/Other', 'win32')).toBe(false);
+    expect(readOpenFlag([], 'D:/Notes', 'win32')).toBe('invalid');
+  });
+});
+
+describe('samePath', () => {
+  it('解析符号链接，并在 macOS / Windows 上不区分大小写', async () => {
+    expect(samePath('D:\\Notes', 'd:/notes', 'win32')).toBe(true);
+    expect(samePath('/Users/a/Notes', '/Users/a/notes', 'darwin')).toBe(true);
+    expect(samePath('/home/a/Notes', '/home/a/notes', 'linux')).toBe(false);
+    if (process.platform !== 'win32') {
+      const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'same-path-'));
+      const real = path.join(dir, 'real');
+      const link = path.join(dir, 'link');
+      await fs.mkdir(real);
+      await fs.symlink(real, link);
+      try {
+        expect(samePath(real, link)).toBe(true);
+      } finally {
+        await fs.rm(dir, { recursive: true, force: true });
+      }
+    }
   });
 });
 

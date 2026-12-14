@@ -173,10 +173,6 @@ export async function updateThemes(
         continue;
       }
       const entry = await pinTheme(theme, tag, fetchImpl);
-      if (current?.version === entry.version && current.files['theme.css'].sha256 === entry.files['theme.css'].sha256) {
-        log(`${id}  已是 ${entry.version}`);
-        continue;
-      }
       updates.set(id, entry);
       log(current ? `${id}  ${current.version} -> ${entry.version}` : `${id}  锁定 ${entry.version}`);
     } catch (error) {
